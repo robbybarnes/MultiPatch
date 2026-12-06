@@ -26,6 +26,10 @@
                 return [MPPatchResult newMessage:@"The file you want to patch is not correct file for this PPF patch." isWarning:NO];
             case PPFERROR_FAILED_TO_OPEN:
                 return [MPPatchResult newMessage:@"Failed to open one of the files that you selected." isWarning:NO];
+            case PPFERROR_PATCH_CORRUPT:
+                return [MPPatchResult newMessage:@"The PPF patch is truncated or corrupt." isWarning:NO];
+            case PPFERROR_WRITE_FAILED:
+                return [MPPatchResult newMessage:@"Could not write the patched file. Check the destination has free space and try again." isWarning:NO];
         }
         return [MPPatchResult newMessage:@"Unexpected error applying PPF Patch." isWarning:NO];
     }

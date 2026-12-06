@@ -102,8 +102,10 @@ int applyPPF(const char* binFile, const char* patchFile){
     else{
         x = PPFERROR_VERSION_UNSUPPORTED;
     }
-    if (ferror(ppf) || ferror(bin)) x = PPFERROR_FAILED_TO_OPEN;
-    if (fclose(bin)) x = PPFERROR_FAILED_TO_OPEN;
+    // Keep the first, most specific error. Stream errors on the output are write failures.
+    if (!x && ferror(ppf)) x = PPFERROR_FAILED_TO_OPEN;
+    if (!x && ferror(bin)) x = PPFERROR_WRITE_FAILED;
+    if (fclose(bin) && !x) x = PPFERROR_WRITE_FAILED;
     fclose(ppf);
     bin = ppf = NULL;
     return(x);
@@ -168,7 +170,7 @@ int applyppf3_main(int argc, char **argv){
 int ApplyPPF1Patch(FILE *ppf, FILE *bin){
     char desc[51];
     int pos;
-    unsigned int count, seekpos;
+    __off64_t count, seekpos;
     unsigned char anz;
         
     fseeko64(ppf, 6,SEEK_SET);  /* Read Desc.line */
@@ -181,30 +183,23 @@ int ApplyPPF1Patch(FILE *ppf, FILE *bin){
     printf("Patching... "); fflush(stdout);
 #endif
     fseeko64(ppf, 0, SEEK_END);
-    count=ftell(ppf);
+    count=ftello64(ppf);
     count-=56;
     seekpos=56;
 #ifndef NO_PRINTF
     printf("Patching ... ");
 #endif
     
-    do{
-#ifndef NO_PRINTF
-        printf("reading...\b\b\b\b\b\b\b\b\b\b"); fflush(stdout);
-#endif
-        fseeko64(ppf, seekpos, SEEK_SET);
-        fread(&pos, 1, 4, ppf);
+    // A truncated or inconsistent patch must fail instead of looping or applying part of itself.
+    while(count>0){
+        if(fseeko64(ppf, seekpos, SEEK_SET) || fread(&pos, 1, 4, ppf)!=4 || fread(&anz, 1, 1, ppf)!=1) return PPFERROR_PATCH_CORRUPT;
         Endian32_Swap (pos);			// <Hu Kares> little to big endian
-        fread(&anz, 1, 1, ppf);
-        fread(&ppfmem, 1, anz, ppf);
-        fseeko64(bin, pos, SEEK_SET);
-#ifndef NO_PRINTF
-        printf("writing...\b\b\b\b\b\b\b\b\b\b"); fflush(stdout);
-#endif
-        fwrite(&ppfmem, 1, anz, bin);
+        if(pos<0 || count<5+anz || fread(&ppfmem, 1, anz, ppf)!=anz) return PPFERROR_PATCH_CORRUPT;
+        if(fseeko64(bin, pos, SEEK_SET) || fwrite(&ppfmem, 1, anz, bin)!=anz) return PPFERROR_WRITE_FAILED;
         seekpos=seekpos+5+anz;
         count=count-5-anz;
-    } while(count!=0);
+    }
+    if(count!=0) return PPFERROR_PATCH_CORRUPT;
     
 #ifndef NO_PRINTF
     printf("successful.\n");
@@ -216,7 +211,8 @@ int ApplyPPF1Patch(FILE *ppf, FILE *bin){
 // Applies a PPF2.0 patch.
 int ApplyPPF2Patch(FILE *ppf, FILE *bin){
     char desc[51], in;
-    unsigned int binlen, obinlen, count, seekpos;
+    unsigned int binlen, obinlen;
+    __off64_t count, seekpos;
     int idlen, pos;
     unsigned char anz;
     
@@ -286,28 +282,21 @@ int ApplyPPF2Patch(FILE *ppf, FILE *bin){
     printf("Patching... "); fflush(stdout);
 #endif
     fseeko64(ppf, 0, SEEK_END);
-    count=ftell(ppf);
+    count=ftello64(ppf);
     seekpos=1084;
     count-=1084;
     if(idlen) count-=idlen+38;
     
-    do{
-#ifndef NO_PRINTF
-        printf("reading...\b\b\b\b\b\b\b\b\b\b"); fflush(stdout);
-#endif
-        fseeko64(ppf, seekpos, SEEK_SET);
-        fread(&pos, 1, 4, ppf);
-        Endian32_Swap (pos);		// <Hu Kares> little to big endian
-        fread(&anz, 1, 1, ppf);
-        fread(&ppfmem, 1, anz, ppf);
-        fseeko64(bin, pos, SEEK_SET);
-#ifndef NO_PRINTF
-        printf("writing...\b\b\b\b\b\b\b\b\b\b"); fflush(stdout);
-#endif
-        fwrite(&ppfmem, 1, anz, bin);
+    // A truncated or inconsistent patch must fail instead of looping or applying part of itself.
+    while(count>0){
+        if(fseeko64(ppf, seekpos, SEEK_SET) || fread(&pos, 1, 4, ppf)!=4 || fread(&anz, 1, 1, ppf)!=1) return PPFERROR_PATCH_CORRUPT;
+        Endian32_Swap (pos);			// <Hu Kares> little to big endian
+        if(pos<0 || count<5+anz || fread(&ppfmem, 1, anz, ppf)!=anz) return PPFERROR_PATCH_CORRUPT;
+        if(fseeko64(bin, pos, SEEK_SET) || fwrite(&ppfmem, 1, anz, bin)!=anz) return PPFERROR_WRITE_FAILED;
         seekpos=seekpos+5+anz;
         count=count-5-anz;
-    } while(count!=0);
+    }
+    if(count!=0) return PPFERROR_PATCH_CORRUPT;
     
 #ifndef NO_PRINTF
     printf("successful.\n");
@@ -400,34 +389,25 @@ int ApplyPPF3Patch(FILE *ppf, FILE *bin, char mode){
     printf("Patching ... ");
 #endif
     fseeko64(ppf, seekpos, SEEK_SET);
-    do{
-#ifndef NO_PRINTF
-        printf("reading...\b\b\b\b\b\b\b\b\b\b"); fflush(stdout);
-#endif
-        fread(&offset, 1, 8, ppf);
+    // A truncated or inconsistent patch must fail instead of looping or applying part of itself.
+    while(count>0){
+        __off64_t record;
+        if(fread(&offset, 1, 8, ppf)!=8 || fread(&anz, 1, 1, ppf)!=1) return PPFERROR_PATCH_CORRUPT;
         Endian64_Swap(offset);			// <Hu Kares> little to big endian
-        fread(&anz, 1, 1, ppf);
-        
+        record=9+(__off64_t)anz*(undo ? 2 : 1);
+        if(offset<0 || count<record) return PPFERROR_PATCH_CORRUPT;
+
         if(mode==APPLY){
-            fread(&ppfmem, 1, anz, ppf);
-            if(undo) fseeko64(ppf, anz, SEEK_CUR);
+            if(fread(&ppfmem, 1, anz, ppf)!=anz || (undo && fseeko64(ppf, anz, SEEK_CUR))) return PPFERROR_PATCH_CORRUPT;
         }
-        else {
-            if(mode==UNDO){
-                fseeko64(ppf, anz, SEEK_CUR);
-                fread(&ppfmem, 1, anz, ppf);
-            }
+        else if(mode==UNDO){
+            if(fseeko64(ppf, anz, SEEK_CUR) || fread(&ppfmem, 1, anz, ppf)!=anz) return PPFERROR_PATCH_CORRUPT;
         }
-        
-#ifndef NO_PRINTF
-        printf("writing...\b\b\b\b\b\b\b\b\b\b"); fflush(stdout);
-#endif
-        fseeko64(bin, offset, SEEK_SET);
-        fwrite(&ppfmem, 1, anz, bin);
-        count-=(anz+9);
-        if(undo) count-=anz;
-        
-    } while(count!=0);
+
+        if(fseeko64(bin, offset, SEEK_SET) || fwrite(&ppfmem, 1, anz, bin)!=anz) return PPFERROR_WRITE_FAILED;
+        count-=record;
+    }
+    if(count!=0) return PPFERROR_PATCH_CORRUPT;
     
 #ifndef NO_PRINTF
     printf("successful.\n");

@@ -559,6 +559,16 @@ int PPFCreateHeader(void){
 		}
 	}
 
+	if(Arg.blockcheck){
+		// The validation block lies 37 KB (or 32 KB for GI images) into the image. A smaller file
+		// has no block to record, so leave validation off rather than storing uninitialised bytes.
+		if(fseeko64(bin, Arg.imagetype ? 0x80A0 : 0x9320, SEEK_SET) ||
+		   fread(&binblock, 1, 1024, bin) != 1024){
+			if(ferror(bin)) return(1);
+			Arg.blockcheck=0;
+		}
+	}
+
 	if((fwrite(&magic, 1, 5, ppf)) != 5 ) return(1);
 	if((fwrite(&method, 1, 1, ppf)) != 1 ) return(1);
 	if((fwrite(&description, 1, 50, ppf)) != 50 ) return(1);
@@ -568,12 +578,6 @@ int PPFCreateHeader(void){
 	if((fwrite(&dummy, 1, 1, ppf)) != 1 ) return(1);
 
 	if(Arg.blockcheck){
-		if(Arg.imagetype){
-			fseeko64(bin,0x80A0,SEEK_SET);
-		} else {
-			fseeko64(bin,0x9320,SEEK_SET);
-		}
-		fread(&binblock, 1, 1024, bin);
 		if((fwrite(&binblock, 1, 1024, ppf)) != 1024 ) return(1);
 	}
 

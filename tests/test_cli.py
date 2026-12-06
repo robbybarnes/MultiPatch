@@ -1,8 +1,11 @@
 """Exercise the shipped CLI on synthetic files. Pass its executable as argv[1]."""
+import bz2
 import hashlib
 import os
 from pathlib import Path
 import struct
+import resource
+import signal
 import subprocess
 import sys
 import tempfile
@@ -16,6 +19,16 @@ if __name__ == "__main__" and len(sys.argv) > 1 and not sys.argv[1].startswith("
 
 SIGNATURES = {"ips": b"PATCH", "bps": b"BPS1", "ppf": b"PPF3", "delta": b"\xd6\xc3\xc4\x00",
               "bsdiff": b"BSDIFF40"}
+
+
+def bsdiff_patch(newsize, controls, diff=b"", extra=b""):
+    # BSDIFF40 stores signed 64-bit values as sign and magnitude.
+    def number(value):
+        return struct.pack("<Q", abs(value) | (1 << 63 if value < 0 else 0))
+    control = bz2.compress(b"".join(number(v) for triple in controls for v in triple))
+    data = bz2.compress(diff)
+    return (b"BSDIFF40" + number(len(control)) + number(len(data)) + number(newsize) +
+            control + data + bz2.compress(extra))
 
 
 def crc(data):
@@ -301,6 +314,100 @@ class PatchTests(unittest.TestCase):
                 self.output.write_bytes(b"keep")
                 result = self.cli("--apply", patch, self.source, self.output, success=False)
                 self.assertIn(b"damaged", result.stderr)
+                self.assertEqual(self.output.read_bytes(), b"keep")
+
+    def test_truncated_patches_fail_cleanly(self):
+        # A hang or crash here fails the test through the timeout or the exit status.
+        for ext in ("ips", "bps", "ppf", "delta", "bsdiff", "ups", "rup"):
+            patch = self.dir / ("edit." + ext)
+            if ext in ("ups", "rup"):
+                self.source.write_bytes(b"abc")
+                patch.write_bytes(apply_only_fixture(ext))
+            else:
+                self.source.write_bytes(bytes(range(256)) * 256)
+                self.cli("--create", self.source, self.modified, patch)
+            encoded = patch.read_bytes()
+            signature = SIGNATURES.get(ext, encoded[:6] if ext == "rup" else encoded[:4])
+            for length in (len(signature), len(encoded) - 1):
+                with self.subTest(ext=ext, length=length):
+                    truncated = self.dir / ("truncated." + ext)
+                    truncated.write_bytes(encoded[:length])
+                    self.output.write_bytes(b"keep")
+                    self.cli("--apply", truncated, self.source, self.output, success=False)
+                    self.assertEqual(self.output.read_bytes(), b"keep")
+
+    def test_bsdiff_rejects_hostile_control_values(self):
+        self.source.write_bytes(b"x" * 64)
+        cases = {
+            # CVE-2014-9862: a negative length passed the bounds check and moved the write position
+            # about 4 GB before the output buffer.
+            "negative diff length": bsdiff_patch(32, [(-(2**32 - 16), 0, 0), (16, 0, 0)], diff=bytes(32)),
+            "negative extra length": bsdiff_patch(32, [(0, -1, 0)]),
+            "diff past the output": bsdiff_patch(32, [(33, 0, 0)], diff=bytes(33)),
+            "old position overflow": bsdiff_patch(32, [(0, 16, 2**63 - 1), (16, 0, 0)],
+                                                  diff=bytes(16), extra=bytes(16)),
+            "blocks beyond the file": bsdiff_patch(32, [(32, 0, 0)], diff=bytes(32))[:40],
+        }
+        for name, data in cases.items():
+            with self.subTest(name):
+                patch = self.dir / "hostile.bsdiff"
+                patch.write_bytes(data)
+                result = self.cli("--apply", patch, self.source, self.output, success=False)
+                self.assertIn(b"corrupt", result.stderr)
+                self.assertFalse(self.output.exists())
+        # The header's output size is untrusted. Allocation failure is reported, not fatal.
+        patch.write_bytes(bsdiff_patch(2**62, [(0, 0, 0)]))
+        result = self.cli("--apply", patch, self.source, self.output, success=False)
+        self.assertIn(b"memory", result.stderr)
+        patch.write_bytes(bsdiff_patch(32, [(16, 16, 0)], diff=bytes(16), extra=b"y" * 16))
+        self.cli("--apply", patch, self.source, self.output)
+        self.assertEqual(self.output.read_bytes(), b"x" * 16 + b"y" * 16)
+
+    def test_ips_notices_publish_with_a_warning(self):
+        patch = self.dir / "edit.ips"
+        self.cli("--create", self.source, self.modified, patch)
+        # Applying to the already patched file is a Flips notice. The output is still valid.
+        result = self.cli("--apply", patch, self.modified, self.output)
+        self.assertIn(b"Warning", result.stderr)
+        self.assertEqual(self.output.read_bytes(), self.modified.read_bytes())
+
+    def test_ppf_small_files_and_empty_patches(self):
+        # Inputs smaller than the 0x9320 validation block once stored uninitialised bytes there.
+        small, changed = b"0123456789" * 100, b"0123456789" * 50 + b"ABCDEFGHIJ" * 50
+        self.source.write_bytes(small)
+        self.modified.write_bytes(changed)
+        patch = self.dir / "small.ppf"
+        self.cli("--create", self.source, self.modified, patch)
+        self.cli("--apply", patch, self.source, self.output)
+        self.assertEqual(self.output.read_bytes(), changed)
+        # A header with no records once looped forever. It changes nothing.
+        header = b"PPF30\x02" + b" " * 50 + bytes(4)
+        patch.write_bytes(header)
+        self.cli("--apply", patch, self.source, self.output)
+        self.assertEqual(self.output.read_bytes(), small)
+
+    def test_write_failures_are_not_published(self):
+        # 100 bytes past a stdio buffer boundary, so a buffered writer fails only in fclose. The IPS
+        # and BPS cases guard Flips' writer. The others confirm no format publishes a short result.
+        size = 65536 + 100
+        self.source.write_bytes(bytes(range(256)) * 256 + bytes(100))
+        self.modified.write_bytes(bytes(reversed(range(256))) * 256 + b"z" * 100)
+        patches = {}
+        for ext in ("ips", "bps", "ppf", "delta", "bsdiff"):
+            patches[ext] = self.dir / ("edit." + ext)
+            self.cli("--create", self.source, self.modified, patches[ext])
+
+        def limit_file_size():
+            resource.setrlimit(resource.RLIMIT_FSIZE, (size - 50, size - 50))
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+
+        env = dict(os.environ, TMPDIR=str(self.dir) + "/")
+        for ext, patch in patches.items():
+            with self.subTest(ext=ext):
+                self.output.write_bytes(b"keep")
+                result = subprocess.run([CLI, "--apply", patch, self.source, self.output], cwd=self.dir,
+                                        env=env, capture_output=True, timeout=30, preexec_fn=limit_file_size)
+                self.assertEqual(result.returncode, 1, result)
                 self.assertEqual(self.output.read_bytes(), b"keep")
 
     def test_apply_only_formats(self):

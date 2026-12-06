@@ -32,7 +32,9 @@ __FBSDID("$FreeBSD: src/usr.bin/bsdiff/bspatch/bspatch.c,v 1.1 2005/08/06 01:59:
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
-#include <err.h>
+#include <errno.h>
+#include <limits.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <fcntl.h>
 
@@ -54,26 +56,72 @@ static off_t offtin(unsigned char *buf)
 	return y;
 }
 
+/* BZ2_bzRead, read and write take lengths that must fit an int on macOS, so transfer in chunks. */
+static int bz_read_exact(BZFILE *bz, unsigned char *buf, off_t len, int *bz2err)
+{
+	while (len > 0) {
+		int chunk = len > INT_MAX ? INT_MAX : (int)len;
+		int got = BZ2_bzRead(bz2err, bz, buf, chunk);
+		if (got != chunk || (*bz2err != BZ_OK && *bz2err != BZ_STREAM_END))
+			return 0;
+		buf += got;
+		len -= got;
+	}
+	return 1;
+}
+
+/*
+ * Confirms that a block holds no data beyond what the control triples consumed. Reaching the end
+ * of the stream also verifies its bzip2 CRC, so a truncated or damaged patch is rejected.
+ */
+static int bz_finished(BZFILE *bz, int bz2err)
+{
+	unsigned char extra;
+	if (bz2err == BZ_STREAM_END) return 1;
+	return BZ2_bzRead(&bz2err, bz, &extra, 1) == 0 && bz2err == BZ_STREAM_END;
+}
+
+static int read_exact(int fd, unsigned char *buf, off_t len)
+{
+	while (len > 0) {
+		ssize_t got = read(fd, buf, len > INT_MAX ? INT_MAX : (size_t)len);
+		if (got < 0 && errno == EINTR) continue;
+		if (got <= 0) return 0;
+		buf += got;
+		len -= got;
+	}
+	return 1;
+}
+
+static int write_exact(int fd, const unsigned char *buf, off_t len)
+{
+	while (len > 0) {
+		ssize_t put = write(fd, buf, len > INT_MAX ? INT_MAX : (size_t)len);
+		if (put < 0 && errno == EINTR) continue;
+		if (put <= 0) return 0;
+		buf += put;
+		len -= put;
+	}
+	return 1;
+}
+
+/*
+ * Returns 0 on success, 1 for an I/O failure, 2 for a corrupt patch and 5 when memory runs out.
+ * The checks on control values follow the fix for CVE-2014-9862: lengths from the patch must be
+ * non-negative, must fit the output, and position arithmetic must not overflow.
+ */
 int bspatch_perform(char* oldfile, char* newfile, char* patchfile)
 {
-	FILE * f, * cpf, * dpf, * epf;
-	BZFILE * cpfbz2, * dpfbz2, * epfbz2;
-	int cbz2err, dbz2err, ebz2err;
-	int fd;
-	ssize_t oldsize,newsize;
-	ssize_t bzctrllen,bzdatalen;
-	unsigned char header[32],buf[8];
-	unsigned char *old, *new;
-	off_t oldpos,newpos;
-	off_t ctrl[3];
-	off_t lenread;
-	off_t i;
-
-	//if(argc!=4) errx(1,"usage: %s oldfile newfile patchfile\n",argv[0]);
-
-	/* Open patch file */
-	if ((f = fopen(patchfile, "r")) == NULL)
-		return 1; //err(1, "fopen(%s)", patchfile);
+	FILE *f = NULL, *cpf = NULL, *dpf = NULL, *epf = NULL;
+	BZFILE *cpfbz2 = NULL, *dpfbz2 = NULL, *epfbz2 = NULL;
+	int bz2err, cend = BZ_OK, dend = BZ_OK, eend = BZ_OK;
+	int fd = -1;
+	struct stat patchinfo;
+	off_t oldsize, newsize, bzctrllen, bzdatalen;
+	unsigned char header[32], buf[8];
+	unsigned char *old = NULL, *new = NULL;
+	off_t oldpos, newpos, ctrl[3], next, i;
+	int result = 1;
 
 	/*
 	File format:
@@ -88,114 +136,101 @@ int bspatch_perform(char* oldfile, char* newfile, char* patchfile)
 	from oldfile to x bytes from the diff block; copy y bytes from the
 	extra block; seek forwards in oldfile by z bytes".
 	*/
-
-	/* Read header */
+	if ((f = fopen(patchfile, "r")) == NULL || fstat(fileno(f), &patchinfo))
+		goto done;
 	if (fread(header, 1, 32, f) < 32) {
-		if (feof(f))
-			return 2; //errx(1, "Corrupt patch\n");
-		return 1; //err(1, "fread(%s)", patchfile);
+		if (feof(f)) result = 2;
+		goto done;
+	}
+	bzctrllen = offtin(header + 8);
+	bzdatalen = offtin(header + 16);
+	newsize = offtin(header + 24);
+	/* Both compressed blocks must lie within the patch file. */
+	if (memcmp(header, "BSDIFF40", 8) != 0 || bzctrllen < 0 || bzdatalen < 0 || newsize < 0 ||
+	    bzctrllen > patchinfo.st_size - 32 || bzdatalen > patchinfo.st_size - 32 - bzctrllen) {
+		result = 2;
+		goto done;
 	}
 
-	/* Check for appropriate magic */
-	if (memcmp(header, "BSDIFF40", 8) != 0)
-		return 2;//errx(1, "Corrupt patch\n");
+	/* Re-open the patch via libbzip2 at the start of each block. */
+	if ((cpf = fopen(patchfile, "r")) == NULL || fseeko(cpf, 32, SEEK_SET) ||
+	    (cpfbz2 = BZ2_bzReadOpen(&bz2err, cpf, 0, 0, NULL, 0)) == NULL)
+		goto done;
+	if ((dpf = fopen(patchfile, "r")) == NULL || fseeko(dpf, 32 + bzctrllen, SEEK_SET) ||
+	    (dpfbz2 = BZ2_bzReadOpen(&bz2err, dpf, 0, 0, NULL, 0)) == NULL)
+		goto done;
+	if ((epf = fopen(patchfile, "r")) == NULL || fseeko(epf, 32 + bzctrllen + bzdatalen, SEEK_SET) ||
+	    (epfbz2 = BZ2_bzReadOpen(&bz2err, epf, 0, 0, NULL, 0)) == NULL)
+		goto done;
 
-	/* Read lengths from header */
-	bzctrllen=offtin(header+8);
-	bzdatalen=offtin(header+16);
-	newsize=offtin(header+24);
-	if((bzctrllen<0) || (bzdatalen<0) || (newsize<0))
-		return 2; //errx(1,"Corrupt patch\n");
+	if ((fd = open(oldfile, O_RDONLY, 0)) < 0 || (oldsize = lseek(fd, 0, SEEK_END)) == -1 ||
+	    lseek(fd, 0, SEEK_SET) != 0)
+		goto done;
+	if ((old = malloc(oldsize + 1)) == NULL) { result = 5; goto done; }
+	int loaded = read_exact(fd, old, oldsize);
+	int closed_old = close(fd);
+	fd = -1;
+	if (!loaded || closed_old == -1) goto done;
+	/* The header's size is untrusted. Report a failed allocation instead of exiting. */
+	if ((new = malloc(newsize + 1)) == NULL) { result = 5; goto done; }
 
-	/* Close patch file and re-open it via libbzip2 at the right places */
-	if (fclose(f))
-		return 1; //err(1, "fclose(%s)", patchfile);
-	if ((cpf = fopen(patchfile, "r")) == NULL)
-		return 1; //err(1, "fopen(%s)", patchfile);
-	if (fseeko(cpf, 32, SEEK_SET))
-		return 1; //err(1, "fseeko(%s, %lld)", patchfile, (long long)32);
-	if ((cpfbz2 = BZ2_bzReadOpen(&cbz2err, cpf, 0, 0, NULL, 0)) == NULL)
-		return 1; //errx(1, "BZ2_bzReadOpen, bz2err = %d", cbz2err);
-	if ((dpf = fopen(patchfile, "r")) == NULL)
-		return 1; //err(1, "fopen(%s)", patchfile);
-	if (fseeko(dpf, 32 + bzctrllen, SEEK_SET))
-		return 1; //err(1, "fseeko(%s, %lld)", patchfile, (long long)(32 + bzctrllen));
-	if ((dpfbz2 = BZ2_bzReadOpen(&dbz2err, dpf, 0, 0, NULL, 0)) == NULL)
-		return 1; //errx(1, "BZ2_bzReadOpen, bz2err = %d", dbz2err);
-	if ((epf = fopen(patchfile, "r")) == NULL)
-		return 1; //err(1, "fopen(%s)", patchfile);
-	if (fseeko(epf, 32 + bzctrllen + bzdatalen, SEEK_SET))
-		return 1; //err(1, "fseeko(%s, %lld)", patchfile, (long long)(32 + bzctrllen + bzdatalen));
-	if ((epfbz2 = BZ2_bzReadOpen(&ebz2err, epf, 0, 0, NULL, 0)) == NULL)
-		return 1; //errx(1, "BZ2_bzReadOpen, bz2err = %d", ebz2err);
-
-	if(((fd=open(oldfile,O_RDONLY,0))<0) ||
-		((oldsize=lseek(fd,0,SEEK_END))==-1) ||
-		((old=malloc(oldsize+1))==NULL) ||
-		(lseek(fd,0,SEEK_SET)!=0) ||
-		(read(fd,old,oldsize)!=oldsize) ||
-		(close(fd)==-1)) return 1; //err(1,"%s",oldfile);
-	if((new=malloc(newsize+1))==NULL) err(1,NULL);
-
-	oldpos=0;newpos=0;
-	while(newpos<newsize) {
+	result = 2;
+	oldpos = 0; newpos = 0;
+	while (newpos < newsize) {
 		/* Read control data */
-		for(i=0;i<=2;i++) {
-			lenread = BZ2_bzRead(&cbz2err, cpfbz2, buf, 8);
-			if ((lenread < 8) || ((cbz2err != BZ_OK) &&
-			    (cbz2err != BZ_STREAM_END)))
-				return 2; //errx(1, "Corrupt patch\n");
-			ctrl[i]=offtin(buf);
-		};
+		for (i = 0; i <= 2; i++) {
+			if (!bz_read_exact(cpfbz2, buf, 8, &cend)) goto done;
+			ctrl[i] = offtin(buf);
+		}
 
 		/* Sanity-check */
-		if(newpos+ctrl[0]>newsize)
-			return 2; //errx(1,"Corrupt patch\n");
+		if (ctrl[0] < 0 || ctrl[0] > newsize - newpos || __builtin_add_overflow(oldpos, ctrl[0], &next))
+			goto done;
 
-		/* Read diff string */
-		lenread = BZ2_bzRead(&dbz2err, dpfbz2, new + newpos, ctrl[0]);
-		if ((lenread < ctrl[0]) ||
-		    ((dbz2err != BZ_OK) && (dbz2err != BZ_STREAM_END)))
-			return 2; //errx(1, "Corrupt patch\n");
-
-		/* Add old data to diff string */
-		for(i=0;i<ctrl[0];i++)
-			if((oldpos+i>=0) && (oldpos+i<oldsize))
-				new[newpos+i]+=old[oldpos+i];
+		/* Read diff string and add old data to it */
+		if (!bz_read_exact(dpfbz2, new + newpos, ctrl[0], &dend)) goto done;
+		for (i = 0; i < ctrl[0]; i++)
+			if ((oldpos + i >= 0) && (oldpos + i < oldsize))
+				new[newpos + i] += old[oldpos + i];
 
 		/* Adjust pointers */
-		newpos+=ctrl[0];
-		oldpos+=ctrl[0];
+		newpos += ctrl[0];
+		oldpos = next;
 
 		/* Sanity-check */
-		if(newpos+ctrl[1]>newsize)
-			return 2; //errx(1,"Corrupt patch\n");
+		if (ctrl[1] < 0 || ctrl[1] > newsize - newpos || __builtin_add_overflow(oldpos, ctrl[2], &next))
+			goto done;
 
 		/* Read extra string */
-		lenread = BZ2_bzRead(&ebz2err, epfbz2, new + newpos, ctrl[1]);
-		if ((lenread < ctrl[1]) ||
-		    ((ebz2err != BZ_OK) && (ebz2err != BZ_STREAM_END)))
-			return 2; //errx(1, "Corrupt patch\n");
+		if (!bz_read_exact(epfbz2, new + newpos, ctrl[1], &eend)) goto done;
 
 		/* Adjust pointers */
-		newpos+=ctrl[1];
-		oldpos+=ctrl[2];
-	};
+		newpos += ctrl[1];
+		oldpos = next;
+	}
 
-	/* Clean up the bzip2 reads */
-	BZ2_bzReadClose(&cbz2err, cpfbz2);
-	BZ2_bzReadClose(&dbz2err, dpfbz2);
-	BZ2_bzReadClose(&ebz2err, epfbz2);
-	if (fclose(cpf) || fclose(dpf) || fclose(epf))
-		return 1; //err(1, "fclose(%s)", patchfile);
+	if (!bz_finished(cpfbz2, cend) || !bz_finished(dpfbz2, dend) || !bz_finished(epfbz2, eend))
+		goto done;
 
 	/* Write the new file */
-	if(((fd=open(newfile,O_CREAT|O_TRUNC|O_WRONLY,0666))<0) ||
-		(write(fd,new,newsize)!=newsize) || (close(fd)==-1))
-		return 1; //err(1,"%s",newfile);
+	result = 1;
+	if ((fd = open(newfile, O_CREAT | O_TRUNC | O_WRONLY, 0666)) < 0 || !write_exact(fd, new, newsize))
+		goto done;
+	int closed = close(fd);
+	fd = -1;
+	if (closed == -1) goto done;
+	result = 0;
 
+done:
+	if (cpfbz2) BZ2_bzReadClose(&bz2err, cpfbz2);
+	if (dpfbz2) BZ2_bzReadClose(&bz2err, dpfbz2);
+	if (epfbz2) BZ2_bzReadClose(&bz2err, epfbz2);
+	if (f) fclose(f);
+	if (cpf) fclose(cpf);
+	if (dpf) fclose(dpf);
+	if (epf) fclose(epf);
+	if (fd >= 0) close(fd);
 	free(new);
 	free(old);
-
-	return 0;
+	return result;
 }
