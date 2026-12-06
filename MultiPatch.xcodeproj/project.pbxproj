@@ -18,9 +18,9 @@
 		9E2701CC1C31C59000F50B1F /* mbFlipWindow.m in Sources */ = {isa = PBXBuildFile; fileRef = 9E2701CB1C31C59000F50B1F /* mbFlipWindow.m */; };
 		9E2701CE1C31C64200F50B1F /* QuartzCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9E2701CD1C31C64200F50B1F /* QuartzCore.framework */; };
 		9E2C4AE121B3479300D74816 /* MultiPatchController.m in Sources */ = {isa = PBXBuildFile; fileRef = 9E2C4AE021B3479300D74816 /* MultiPatchController.m */; };
-		9E2F9D1821740CB200EBD217 /* IPSAdapter.mm in Sources */ = {isa = PBXBuildFile; fileRef = 9E2F9D1621740CB200EBD217 /* IPSAdapter.mm */; settings = {COMPILER_FLAGS = "-fobjc-arc"; }; };
-		9E2F9D1B21740D6200EBD217 /* BPSAdapter.mm in Sources */ = {isa = PBXBuildFile; fileRef = 9E2F9D1A21740D6200EBD217 /* BPSAdapter.mm */; settings = {COMPILER_FLAGS = "-fobjc-arc"; }; };
-		9E2F9D1E21740D9F00EBD217 /* UPSAdapter.mm in Sources */ = {isa = PBXBuildFile; fileRef = 9E2F9D1D21740D9F00EBD217 /* UPSAdapter.mm */; settings = {COMPILER_FLAGS = "-fobjc-arc"; }; };
+		9E2F9D1821740CB200EBD217 /* IPSAdapter.mm in Sources */ = {isa = PBXBuildFile; fileRef = 9E2F9D1621740CB200EBD217 /* IPSAdapter.mm */; };
+		9E2F9D1B21740D6200EBD217 /* BPSAdapter.mm in Sources */ = {isa = PBXBuildFile; fileRef = 9E2F9D1A21740D6200EBD217 /* BPSAdapter.mm */; };
+		9E2F9D1E21740D9F00EBD217 /* UPSAdapter.mm in Sources */ = {isa = PBXBuildFile; fileRef = 9E2F9D1D21740D9F00EBD217 /* UPSAdapter.mm */; };
 		9E2F9DA52174253A00EBD217 /* flips.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 9E2F9D222174253A00EBD217 /* flips.cpp */; };
 		9E2F9DA72174253A00EBD217 /* libups.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 9E2F9D242174253A00EBD217 /* libups.cpp */; };
 		9E2F9DAD2174253A00EBD217 /* crc32.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 9E2F9D2D2174253A00EBD217 /* crc32.cpp */; };
@@ -29,12 +29,12 @@
 		9E2F9DB32174253A00EBD217 /* libbps-suf.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 9E2F9D332174253A00EBD217 /* libbps-suf.cpp */; };
 		9E2F9E0F2174253A00EBD217 /* libbps.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 9E2F9DA32174253A00EBD217 /* libbps.cpp */; };
 		9E2F9E1221742EC900EBD217 /* flips-support.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 9E2F9E1121742EC900EBD217 /* flips-support.cpp */; };
-		9E344FCA21BDF59E009AA80A /* RUPAdapter.m in Sources */ = {isa = PBXBuildFile; fileRef = 9E344FC921BDF59E009AA80A /* RUPAdapter.m */; settings = {COMPILER_FLAGS = "-fobjc-arc"; }; };
+		9E344FCA21BDF59E009AA80A /* RUPAdapter.m in Sources */ = {isa = PBXBuildFile; fileRef = 9E344FC921BDF59E009AA80A /* RUPAdapter.m */; };
 		9E72A22C25E49FD600D48E37 /* makeppf3_linux.c in Sources */ = {isa = PBXBuildFile; fileRef = 9E72A22A25E49FD600D48E37 /* makeppf3_linux.c */; };
 		9E72A22D25E49FD600D48E37 /* makeppf3_linux.c in Sources */ = {isa = PBXBuildFile; fileRef = 9E72A22A25E49FD600D48E37 /* makeppf3_linux.c */; };
 		9E72A22E25E49FD600D48E37 /* applyppf3_linux.c in Sources */ = {isa = PBXBuildFile; fileRef = 9E72A22B25E49FD600D48E37 /* applyppf3_linux.c */; };
 		9E72A22F25E49FD600D48E37 /* applyppf3_linux.c in Sources */ = {isa = PBXBuildFile; fileRef = 9E72A22B25E49FD600D48E37 /* applyppf3_linux.c */; };
-		9E72A23725E4A23600D48E37 /* PPFAdapter.m in Sources */ = {isa = PBXBuildFile; fileRef = 9E72A23625E4A23600D48E37 /* PPFAdapter.m */; settings = {COMPILER_FLAGS = "-fobjc-arc"; }; };
+		9E72A23725E4A23600D48E37 /* PPFAdapter.m in Sources */ = {isa = PBXBuildFile; fileRef = 9E72A23625E4A23600D48E37 /* PPFAdapter.m */; };
 		9E72A23825E4A23600D48E37 /* PPFAdapter.m in Sources */ = {isa = PBXBuildFile; fileRef = 9E72A23625E4A23600D48E37 /* PPFAdapter.m */; };
 		9EA7918A26D5E52A00AB4337 /* Credits.rtf in Resources */ = {isa = PBXBuildFile; fileRef = 9EA7918926D5E52A00AB4337 /* Credits.rtf */; };
 		A8112AE0DC5A4DA692D8C872 /* UniformTypeIdentifiers.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A91699643A294E668BD231D1 /* UniformTypeIdentifiers.framework */; };
@@ -43,12 +43,12 @@
 		9EBBF6CA1EA06D2C00EF26A3 /* MPFileTextField.m in Sources */ = {isa = PBXBuildFile; fileRef = 9EBBF6C91EA06D2C00EF26A3 /* MPFileTextField.m */; };
 		9ED6066E126D30DC004782CA /* bsdiff.c in Sources */ = {isa = PBXBuildFile; fileRef = 9ED6066C126D30DC004782CA /* bsdiff.c */; };
 		9ED6066F126D30DC004782CA /* bspatch.c in Sources */ = {isa = PBXBuildFile; fileRef = 9ED6066D126D30DC004782CA /* bspatch.c */; };
-		9ED60672126D370C004782CA /* BSdiffAdapter.m in Sources */ = {isa = PBXBuildFile; fileRef = 9ED60671126D370C004782CA /* BSdiffAdapter.m */; settings = {COMPILER_FLAGS = "-fobjc-arc"; }; };
-		9EDB5E2921ACE75A0028764B /* MPPatchResult.m in Sources */ = {isa = PBXBuildFile; fileRef = 9EDB5E2821ACE75A0028764B /* MPPatchResult.m */; settings = {COMPILER_FLAGS = "-fobjc-arc"; }; };
-		6FC721734030496BA6637A56 /* MPPatchPanel.m in Sources */ = {isa = PBXBuildFile; fileRef = 9393E60770F445D8864214E2 /* MPPatchPanel.m */; settings = {COMPILER_FLAGS = "-fobjc-arc"; }; };
-		43B3AFA6C9D942DFB92486EB /* MPPatchEngine.m in Sources */ = {isa = PBXBuildFile; fileRef = A81AD63054C44763AF48940A /* MPPatchEngine.m */; settings = {COMPILER_FLAGS = "-fobjc-arc"; }; };
+		9ED60672126D370C004782CA /* BSdiffAdapter.m in Sources */ = {isa = PBXBuildFile; fileRef = 9ED60671126D370C004782CA /* BSdiffAdapter.m */; };
+		9EDB5E2921ACE75A0028764B /* MPPatchResult.m in Sources */ = {isa = PBXBuildFile; fileRef = 9EDB5E2821ACE75A0028764B /* MPPatchResult.m */; };
+		6FC721734030496BA6637A56 /* MPPatchPanel.m in Sources */ = {isa = PBXBuildFile; fileRef = 9393E60770F445D8864214E2 /* MPPatchPanel.m */; };
+		43B3AFA6C9D942DFB92486EB /* MPPatchEngine.m in Sources */ = {isa = PBXBuildFile; fileRef = A81AD63054C44763AF48940A /* MPPatchEngine.m */; };
 		9EEA30F111E041B8005B6996 /* xdelta3.c in Sources */ = {isa = PBXBuildFile; fileRef = 9EEA30EF11E041B8005B6996 /* xdelta3.c */; };
-		9EFA6CE611E153B500CBE19A /* XDeltaAdapter.m in Sources */ = {isa = PBXBuildFile; fileRef = 9EFA6CE511E153B500CBE19A /* XDeltaAdapter.m */; settings = {COMPILER_FLAGS = "-fobjc-arc"; }; };
+		9EFA6CE611E153B500CBE19A /* XDeltaAdapter.m in Sources */ = {isa = PBXBuildFile; fileRef = 9EFA6CE511E153B500CBE19A /* XDeltaAdapter.m */; };
 		9EFB027A256D7BFD00B583D0 /* main.m in Sources */ = {isa = PBXBuildFile; fileRef = 9EFB0279256D7BFD00B583D0 /* main.m */; };
 		9EFB0280256D7CFE00B583D0 /* md5.c in Sources */ = {isa = PBXBuildFile; fileRef = 9EFBC84A21B8DEB60005DCA6 /* md5.c */; };
 		9EFB0283256D7D0100B583D0 /* librup.c in Sources */ = {isa = PBXBuildFile; fileRef = 9E16BDCE21B39633007FBC85 /* librup.c */; };
@@ -70,7 +70,7 @@
 		9EFB02BC256D7D9A00B583D0 /* xdelta3.c in Sources */ = {isa = PBXBuildFile; fileRef = 9EEA30EF11E041B8005B6996 /* xdelta3.c */; };
 		9EFB02BF256D7D9C00B583D0 /* XDeltaAdapter.m in Sources */ = {isa = PBXBuildFile; fileRef = 9EFA6CE511E153B500CBE19A /* XDeltaAdapter.m */; };
 		9EFB02C4256D7E1500B583D0 /* MPPatchResult.m in Sources */ = {isa = PBXBuildFile; fileRef = 9EDB5E2821ACE75A0028764B /* MPPatchResult.m */; };
-		8FC3705DE30940CB861185E7 /* MPPatchEngine.m in Sources */ = {isa = PBXBuildFile; fileRef = A81AD63054C44763AF48940A /* MPPatchEngine.m */; settings = {COMPILER_FLAGS = "-fobjc-arc"; }; };
+		8FC3705DE30940CB861185E7 /* MPPatchEngine.m in Sources */ = {isa = PBXBuildFile; fileRef = A81AD63054C44763AF48940A /* MPPatchEngine.m */; };
 		9EFB02C9256D7F5800B583D0 /* MPSettings.m in Sources */ = {isa = PBXBuildFile; fileRef = 9EFB02C8256D7F5800B583D0 /* MPSettings.m */; };
 		9EFB02CA256D7F5800B583D0 /* MPSettings.m in Sources */ = {isa = PBXBuildFile; fileRef = 9EFB02C8256D7F5800B583D0 /* MPSettings.m */; };
 		9EFBC84C21B8DEB60005DCA6 /* md5.c in Sources */ = {isa = PBXBuildFile; fileRef = 9EFBC84A21B8DEB60005DCA6 /* md5.c */; };
@@ -814,6 +814,7 @@
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				ASSETCATALOG_COMPILER_APPICON_NAME = PatchIcon;
+				CLANG_ENABLE_OBJC_ARC = YES;
 				CODE_SIGN_IDENTITY = "Mac Developer";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
@@ -865,6 +866,7 @@
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				ASSETCATALOG_COMPILER_APPICON_NAME = PatchIcon;
+				CLANG_ENABLE_OBJC_ARC = YES;
 				CODE_SIGN_IDENTITY = "Mac Developer";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;

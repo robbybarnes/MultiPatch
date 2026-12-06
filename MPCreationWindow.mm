@@ -9,19 +9,15 @@
 
 @implementation MPCreationWindow
 
--(void)close{
-    [super close];
-    [[NSApplication sharedApplication] terminate:nil];
-}
-
 -(void)makeKeyAndOrderFront:(id)sender{
     [super makeKeyAndOrderFront:sender];
+    __weak typeof(self) weakSelf = self;
     txtOrigFile.acceptFileDrop = ^BOOL(NSURL * target) {
-        [self setOriginalFile:target];
+        [weakSelf setOriginalFile:target];
         return YES;
     };
     txtModFile.acceptFileDrop = ^BOOL(NSURL * target) {
-        [self setModifiedFile:target];
+        [weakSelf setModifiedFile:target];
         return YES;
     };
 }
@@ -32,15 +28,24 @@
     txtModFile.acceptFileDrop = nil;
 }
 
+-(void)updateCreateButton{
+    BOOL ready = currentFormat != UNKNOWNPAT &&
+                 txtOrigFile.stringValue.length > 0 &&
+                 txtModFile.stringValue.length > 0 &&
+                 txtPatchFile.stringValue.length > 0;
+    [btnCreatePatch setEnabled:ready];
+}
+
 -(void)setOriginalFile:(NSURL*)original{
     NSString* selfile = [original path];
     [txtOrigFile setStringValue:selfile];
+    [self updateCreateButton];
 }
 
 - (IBAction)btnPickOrig:(id)sender {
     NSOpenPanel *fbox = [NSOpenPanel openPanel];
-    [fbox beginSheetModalForWindow:self completionHandler:^(NSInteger result) {
-        if(result == NSOKButton){
+    [fbox beginSheetModalForWindow:self completionHandler:^(NSModalResponse result) {
+        if(result == NSModalResponseOK){
             [self setOriginalFile:[[fbox URLs] objectAtIndex:0]];
         }
     }];
@@ -49,12 +54,13 @@
 -(void)setModifiedFile:(NSURL*)modified{
     NSString* selfile = [modified path];
     [txtModFile setStringValue:selfile];
+    [self updateCreateButton];
 }
 
 - (IBAction)btnPickModified:(id)sender{
     NSOpenPanel *fbox = [NSOpenPanel openPanel];
-    [fbox beginSheetModalForWindow:self completionHandler:^(NSInteger result) {
-        if(result == NSOKButton){
+    [fbox beginSheetModalForWindow:self completionHandler:^(NSModalResponse result) {
+        if(result == NSModalResponseOK){
             [self setModifiedFile:[[fbox URLs] objectAtIndex:0]];
         }
     }];
@@ -80,15 +86,23 @@
     if (txtPatchFile.stringValue.length) {
         fbox.directoryURL = [NSURL fileURLWithPath:txtPatchFile.stringValue.stringByDeletingLastPathComponent isDirectory:YES];
         fbox.nameFieldStringValue = txtPatchFile.stringValue.lastPathComponent;
-    }
-    [fbox beginSheetModalForWindow:self completionHandler:^(NSInteger result) {
-        if (result == NSModalResponseOK) {
-            currentFormat = (PatchFormat)ddFormats.selectedTag;
-            [txtPatchFile setStringValue:fbox.URL.path];
-            [lblPatchFormat setStringValue:[MPPatchEngine nameForFormat:currentFormat]];
-            [btnCreatePatch setEnabled:YES];
+    } else {
+        NSString *basis = txtModFile.stringValue.length ? txtModFile.stringValue : txtOrigFile.stringValue;
+        if (basis.length) {
+            NSString *ext = [MPPatchEngine extensionsForFormat:(PatchFormat)ddFormats.selectedTag].firstObject;
+            NSString *stem = basis.lastPathComponent.stringByDeletingPathExtension;
+            fbox.directoryURL = [NSURL fileURLWithPath:basis.stringByDeletingLastPathComponent isDirectory:YES];
+            fbox.nameFieldStringValue = ext.length ? [stem stringByAppendingPathExtension:ext] : stem;
         }
-        outputPanel = nil;
+    }
+    [fbox beginSheetModalForWindow:self completionHandler:^(NSModalResponse result) {
+        if (result == NSModalResponseOK) {
+            self->currentFormat = (PatchFormat)self->ddFormats.selectedTag;
+            [self->txtPatchFile setStringValue:fbox.URL.path];
+            [self->lblPatchFormat setStringValue:[MPPatchEngine nameForFormat:self->currentFormat]];
+            [self updateCreateButton];
+        }
+        self->outputPanel = nil;
     }];
 }
 

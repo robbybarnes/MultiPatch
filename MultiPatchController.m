@@ -8,6 +8,7 @@
 #import "MultiPatchController.h"
 #import "MPSettings.h"
 #import "MPPatchPanel.h"
+#import "MPPatchWindow.h"
 
 @implementation MultiPatchController
 
@@ -20,16 +21,32 @@
     MPSettings.IgnoreChecksum = NO;
 }
 
+- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender {
+    return YES;
+}
+
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
     return MPPatchDeferTerminationUntilIdle() ? NSTerminateLater : NSTerminateNow;
 }
 
+- (void)application:(NSApplication *)application openURLs:(NSArray<NSURL *> *)urls {
+    for (NSURL *url in urls) {
+        if (!url.isFileURL) continue;
+        NSNumber *isDirectory = nil;
+        if ([url getResourceValue:&isDirectory forKey:NSURLIsDirectoryKey error:nil] && isDirectory.boolValue) {
+            continue;
+        }
+        [self.wndApply openPatchURL:url];
+        break;
+    }
+}
+
 - (IBAction)showPreferences:(id)sender {
-    _chkIgnoreChecksum.state = MPSettings.IgnoreChecksum ? NSOnState : NSOffState;
+    _chkIgnoreChecksum.state = MPSettings.IgnoreChecksum ? NSControlStateValueOn : NSControlStateValueOff;
     [_wndPreferences makeKeyAndOrderFront:self];
 }
 
 - (IBAction)chkIgnoreChecksum_Changed:(id)sender {
-    MPSettings.IgnoreChecksum = (_chkIgnoreChecksum.state==NSOnState);
+    MPSettings.IgnoreChecksum = (_chkIgnoreChecksum.state == NSControlStateValueOn);
 }
 @end

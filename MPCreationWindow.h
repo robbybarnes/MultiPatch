@@ -13,12 +13,12 @@
     IBOutlet NSTextFieldCell *lblPatchFormat;
     IBOutlet NSButton *btnCreatePatch;
     PatchFormat currentFormat;
-    IBOutlet NSWindow *wndApplyPatch;
+    IBOutlet __weak NSWindow *wndApplyPatch;
     IBOutlet NSPanel *pnlPatching;
     IBOutlet NSTextField *lblStatus;
     IBOutlet NSProgressIndicator *barProgress;
     IBOutlet NSView *vwFormatPicker;
-    NSSavePanel *outputPanel;
+    __weak NSSavePanel *outputPanel;
     IBOutlet NSPopUpButton *ddFormats;
 }
 - (IBAction)btnPickOrig:(id)sender;

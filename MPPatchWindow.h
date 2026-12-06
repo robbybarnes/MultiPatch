@@ -9,11 +9,12 @@
     IBOutlet MPFileTextField *txtRomPath;
 	IBOutlet NSTextField *txtOutputPath;
 	IBOutlet id lblPatchFormat;
-    IBOutlet NSWindow *wndCreator;
+    IBOutlet __weak NSWindow *wndCreator;
 	IBOutlet id pnlPatching;
 	IBOutlet id	barProgress;
 	IBOutlet id btnApply;
 	IBOutlet NSTextField *lblStatus;
+    PatchFormat currentFormat;
 }
 
 - (IBAction)btnApply:(id)sender;
@@ -21,6 +22,7 @@
 - (IBAction)btnSelectOriginal:(id)sender;
 - (IBAction)btnSelectOutput:(id)sender;
 - (IBAction)btnCreatePatch:(id)sender;
+- (void)openPatchURL:(NSURL *)patch;
 + (mbFlipWindow*)flipper;
 
 @end

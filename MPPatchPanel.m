@@ -4,10 +4,12 @@
 // staging folder beside the destination.
 static NSUInteger activeOperations;
 static BOOL terminationPending;
+static __weak NSTextField *activeStatusLabel;
 
 BOOL MPPatchDeferTerminationUntilIdle(void) {
     if (activeOperations == 0) return NO;
     terminationPending = YES;
+    activeStatusLabel.stringValue = @"Finishing before quitting…";
     return YES;
 }
 
@@ -18,13 +20,14 @@ BOOL MPPatchDeferTerminationUntilIdle(void) {
                      work:(MPPatchResult *(^)(void))work {
     if (self.attachedSheet || panel.sheetParent) return;
     status.stringValue = message;
+    activeStatusLabel = status;
     [self beginSheet:panel completionHandler:nil];
     [progress startAnimation:self];
     activeOperations++;
     // Keeps macOS from terminating the app automatically or suddenly while the codec runs.
     id<NSObject> activity = [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiated reason:message];
 
-    // The legacy PPF codec shares file handles. Run only one codec operation at a time.
+    // Serialize codec runs so only one patch job touches disk/shared UI state at a time.
     static dispatch_queue_t queue;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ queue = dispatch_queue_create("multipatch.operations", DISPATCH_QUEUE_SERIAL); });
@@ -34,15 +37,21 @@ BOOL MPPatchDeferTerminationUntilIdle(void) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 [NSProcessInfo.processInfo endActivity:activity];
                 activeOperations--;
+                if (activeOperations == 0) activeStatusLabel = nil;
+                BOOL published = !result || result.IsWarning;
                 if (terminationPending && activeOperations == 0) {
-                    // The user already chose to quit. The output is published or cleaned up.
-                    [NSApp replyToApplicationShouldTerminate:YES];
-                    return;
+                    terminationPending = NO;
+                    if (published) {
+                        // The user already chose to quit and the output was published cleanly.
+                        [NSApp replyToApplicationShouldTerminate:YES];
+                        return;
+                    }
+                    // Cancel termination so the user sees the failure instead of silent data loss.
+                    [NSApp replyToApplicationShouldTerminate:NO];
                 }
                 [progress stopAnimation:self];
                 [self endSheet:panel];
                 NSAlert *alert = [[NSAlert alloc] init];
-                BOOL published = !result || result.IsWarning;
                 alert.messageText = !published ? @"Operation failed" :
                                     result.IsWarning ? @"Completed with a warning" : successTitle;
                 alert.informativeText = result ? result.Message : output.lastPathComponent;
