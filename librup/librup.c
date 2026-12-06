@@ -299,8 +299,8 @@ static bool rebuild_unif(const char *infile, const unsigned char *data, size_t l
     return ok && used == length;
 }
 
-const int SNES_HEADER = 0x200;
-const int KBYTE = 0x400;
+#define SNES_HEADER 0x200
+#define KBYTE 0x400
 
 struct romPlusHeader sfam_read(char* infile){
     struct romPlusHeader retval = {0};
@@ -424,16 +424,20 @@ struct romPlusHeader sfam_read(char* infile){
             return retval;
         }
         else{
-            int chunks = (int)(romSize / (32*KBYTE));
-            char* deinterleave = malloc(romSize);
+            size_t chunks = (size_t)romSize / (32 * KBYTE);
+            char* deinterleave = calloc(1, (size_t)romSize);
             if (!deinterleave) { free(fddump); return retval; }
-            for(int i=0; i<chunks/2; i++){
-                int chunkSrc = (i + (chunks/2)) * 32 * KBYTE;
-                int chunkDst =  (i*2) * 32 * KBYTE;
+            for(size_t i=0; i<chunks/2; i++){
+                size_t chunkSrc = (i + (chunks/2)) * 32 * KBYTE;
+                size_t chunkDst = (i*2) * 32 * KBYTE;
                 memcpy(deinterleave + chunkDst, fddump + chunkSrc, 32*KBYTE);
-                chunkSrc = (i) * 32 * KBYTE;
-                chunkDst =  ((i*2)+1) * 32 * KBYTE;
+                chunkSrc = i * 32 * KBYTE;
+                chunkDst = ((i*2)+1) * 32 * KBYTE;
                 memcpy(deinterleave + chunkDst, fddump + chunkSrc, 32*KBYTE);
+            }
+            size_t copied = (chunks / 2) * 2 * 32 * KBYTE;
+            if ((size_t)romSize > copied) {
+                memcpy(deinterleave + copied, fddump + copied, (size_t)romSize - copied);
             }
             free(fddump);
             retval.romData = deinterleave;
@@ -477,7 +481,7 @@ struct romPlusHeader n64_read(char* infile){
     if(romData && romSize >= 4 && !(romSize % 2) && romData[0]==0x37 && romData[1]==0x80 && romData[2]==0x40 && romData[3]==0x12){
         //Interleaved - Well, they call it interleaved but it's really just byte swapped.
         unsigned char temp;
-        for(int i = 0; i < romSize; i+=2){
+        for(long i = 0; i < romSize; i+=2){
             temp = romData[i];
             romData[i] = romData[i+1];
             romData[i+1] = temp;
@@ -499,7 +503,7 @@ struct romPlusHeader gb_read(char* infile){
     romSize = ftell(fd);
     fseek(fd, 0, SEEK_SET);
     // Test for an 0x200 SmartCard header
-    if((romSize % 0x4000) != 0){
+    if(romSize >= 0x200 && (romSize % 0x4000) != 0){
         fseek(fd, 0x200, SEEK_SET);
         romSize -= 0x200;
     }
@@ -520,15 +524,14 @@ struct romPlusHeader sms_read(char* infile){
     if (!fd) return retval;
     fseek(fd, 0, SEEK_END);
     romSize = ftell(fd);
-    fseek(fd, 0x7ff4, SEEK_SET);
-    char sega[4];
-    fread(sega, 1, 4, fd);
+    char sega[4] = {0};
+    bool isBin = romSize >= 0x7ff8 && fseek(fd, 0x7ff4, SEEK_SET) == 0 &&
+                 fread(sega, 1, 4, fd) == 4 && strncmp(sega, "SEGA", 4) == 0;
     //Test if the file is in BIN format
-    if(strncmp(sega, "SEGA", 4) != 0){
+    if(!isBin && romSize >= 0x200){
         //Not BIN. Check for SMD
-        fseek(fd, 0x8, SEEK_SET);
-        fread(sega, 1, 2, fd);
-        if((unsigned char)(sega[0]) == 0xAA && (unsigned char)(sega[1]) == 0xBB){
+        if(fseek(fd, 0x8, SEEK_SET) == 0 && fread(sega, 1, 2, fd) == 2 &&
+           (unsigned char)(sega[0]) == 0xAA && (unsigned char)(sega[1]) == 0xBB){
             //This is SMD
             fseek(fd, 0x200, SEEK_SET);
             romSize -= 0x200;
@@ -536,8 +539,8 @@ struct romPlusHeader sms_read(char* infile){
             retval.romData = read_bytes(fd, romSize);
             fclose(fd);
             if (!retval.romData) return retval;
-            long num_blocks = romSize / (16*KBYTE);
-            for(int i = 0; i < num_blocks; i++){
+            size_t num_blocks = (size_t)romSize / (16*KBYTE);
+            for(size_t i = 0; i < num_blocks; i++){
                 smd_deint(retval.romData+(i*16*KBYTE));
             }
             return retval;
@@ -574,15 +577,14 @@ struct romPlusHeader mega_read(char* infile){
     if (!fd) return retval;
     fseek(fd, 0, SEEK_END);
     romSize = ftell(fd);
-    fseek(fd, 0x100, SEEK_SET);
-    char sega[4];
-    fread(sega, 1, 4, fd);
+    char sega[4] = {0};
+    bool isBin = romSize >= 0x104 && fseek(fd, 0x100, SEEK_SET) == 0 &&
+                 fread(sega, 1, 4, fd) == 4 && strncmp(sega, "SEGA", 4) == 0;
     //Test if the file is in BIN format
-    if(strncmp(sega, "SEGA", 4) != 0){
+    if(!isBin && romSize >= 0x200){
         //Not BIN. Check for SMD
-        fseek(fd, 0x8, SEEK_SET);
-        fread(sega, 1, 2, fd);
-        if((unsigned char)(sega[0]) == 0xAA && (unsigned char)(sega[1]) == 0xBB){
+        if(fseek(fd, 0x8, SEEK_SET) == 0 && fread(sega, 1, 2, fd) == 2 &&
+           (unsigned char)(sega[0]) == 0xAA && (unsigned char)(sega[1]) == 0xBB){
             //This is SMD
             fseek(fd, 0x200, SEEK_SET);
             romSize -= 0x200;
@@ -590,8 +592,8 @@ struct romPlusHeader mega_read(char* infile){
             retval.romData = read_bytes(fd, romSize);
             fclose(fd);
             if (!retval.romData) return retval;
-            long num_blocks = romSize / (16*KBYTE);
-            for(int i = 0; i < num_blocks; i++){
+            size_t num_blocks = (size_t)romSize / (16*KBYTE);
+            for(size_t i = 0; i < num_blocks; i++){
                 smd_deint(retval.romData+(i*16*KBYTE));
             }
             return retval;
@@ -617,7 +619,7 @@ struct romPlusHeader pce_read(char* infile){
     romSize = ftell(fd);
     fseek(fd, 0, SEEK_SET);
     // Test for an 0x200 SmartCard header
-    if((romSize % 0x1000) != 0){
+    if(romSize >= 0x200 && (romSize % 0x1000) != 0){
         fseek(fd, 0x200, SEEK_SET);
         romSize -= 0x200;
     }
@@ -638,11 +640,11 @@ struct romPlusHeader lynx_read(char* infile){
     fseek(fd, 0, SEEK_END);
     romSize = ftell(fd);
     fseek(fd, 0, SEEK_SET);
-    char lynx[4];
-    fread(lynx, 1, 4, fd);
+    char lynx[4] = {0};
+    bool hasHeader = romSize >= 0x40 && fread(lynx, 1, 4, fd) == 4 && strncmp(lynx, "LYNX", 4) == 0;
     fseek(fd, 0, SEEK_SET);
     //Check for a LYNX header
-    if(strncmp(lynx, "LYNX", 4)==0){
+    if(hasHeader){
         retval.headerDataSize = 0x40;
         retval.headerData = read_bytes(fd, 0x40);
         if (!retval.headerData) { fclose(fd); return retval; }

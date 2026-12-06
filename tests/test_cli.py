@@ -386,6 +386,65 @@ class PatchTests(unittest.TestCase):
         self.cli("--apply", patch, self.source, self.output)
         self.assertEqual(self.output.read_bytes(), small)
 
+    def test_ppf_rejects_hostile_diz_and_sparse_offsets(self):
+        self.source.write_bytes(b"0123456789" * 100)
+        patch = self.dir / "hostile.ppf"
+        cases = {
+            # Signed idlen (-256) previously bypassed the >3072 check and wrote before buffer2 on the stack.
+            "ppf2 negative diz length": (
+                b"PPF20\x01" + b" " * 50 + struct.pack("<I", 1000) + bytes(1024) +
+                b".DIZ" + struct.pack("<i", -256)
+            ),
+            "ppf3 oversized diz length": (
+                b"PPF30\x02" + b" " * 50 + bytes(4) + b".DIZ" + struct.pack("<H", 4000)
+            ),
+            "ppf3 huge sparse offset": (
+                b"PPF30\x02" + b" " * 50 + bytes(4) + struct.pack("<QB", 1 << 40, 1) + b"X"
+            ),
+            "ppf1 huge sparse offset": (
+                b"PPF10\x00" + b" " * 50 + struct.pack("<IB", 1 << 30, 1) + b"X"
+            ),
+            "ppf3 blockcheck on small target": (
+                b"PPF30\x02" + b" " * 50 + bytes([0, 1, 0, 0]) + bytes(1024)
+            ),
+        }
+        for name, data in cases.items():
+            with self.subTest(name):
+                patch.write_bytes(data)
+                self.output.write_bytes(b"keep")
+                self.cli("--apply", patch, self.source, self.output, success=False)
+                self.assertEqual(self.output.read_bytes(), b"keep")
+
+    def test_rup_short_rom_readers(self):
+        # Exercises normalized ROM readers (GB=5, SMS=6, Mega=7, PCE=8, Lynx=9) on tiny files.
+        self.source.write_bytes(b"abc")
+        base = bytearray(apply_only_fixture("rup"))
+        for rom_type in (5, 6, 7, 8, 9):
+            with self.subTest(rom_type=rom_type):
+                data = bytearray(base)
+                data[2050] = rom_type
+                patch = self.dir / f"type{rom_type}.rup"
+                patch.write_bytes(data)
+                self.cli("--apply", patch, self.source, self.output)
+                self.assertEqual(self.output.read_bytes(), b"Abc")
+                self.output.unlink()
+
+    def test_create_write_failures_are_not_published(self):
+        # Verify bsdiff and ppf creation also fail cleanly when output writes hit RLIMIT_FSIZE.
+        def limit_file_size():
+            resource.setrlimit(resource.RLIMIT_FSIZE, (48, 48))
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+
+        env = dict(os.environ, TMPDIR=str(self.dir) + "/")
+        for ext in ("bsdiff", "ppf"):
+            with self.subTest(ext=ext):
+                patch = self.dir / ("limited." + ext)
+                patch.write_bytes(b"keep")
+                result = subprocess.run([CLI, "--create", self.source, self.modified, patch], cwd=self.dir,
+                                        env=env, capture_output=True, timeout=30, preexec_fn=limit_file_size)
+                self.assertEqual(result.returncode, 1, result)
+                self.assertEqual(patch.read_bytes(), b"keep")
+
     def test_write_failures_are_not_published(self):
         # 100 bytes past a stdio buffer boundary, so a buffered writer fails only in fclose. The IPS
         # and BPS cases guard Flips' writer. The others confirm no format publishes a short result.

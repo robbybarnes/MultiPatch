@@ -32,7 +32,10 @@ __FBSDID("$FreeBSD: src/usr.bin/bsdiff/bsdiff/bsdiff.c,v 1.1 2005/08/06 01:59:05
 
 #include <bzlib.h>
 #include <err.h>
+#include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -193,61 +196,98 @@ static void offtout(off_t x,u_char *buf)
 	if(x<0) buf[7]|=0x80;
 }
 
+static int read_exact(int fd, u_char *buf, off_t len)
+{
+	while (len > 0) {
+		ssize_t got = read(fd, buf, len > INT_MAX ? INT_MAX : (size_t)len);
+		if (got < 0 && errno == EINTR) continue;
+		if (got <= 0) return 0;
+		buf += got;
+		len -= got;
+	}
+	return 1;
+}
+
+static int bz_write_exact(BZFILE *bz, const u_char *buf, off_t len, int *bz2err)
+{
+	*bz2err = BZ_OK;
+	while (len > 0) {
+		int chunk = len > INT_MAX ? INT_MAX : (int)len;
+		BZ2_bzWrite(bz2err, bz, (void *)buf, chunk);
+		if (*bz2err != BZ_OK) return 0;
+		buf += chunk;
+		len -= chunk;
+	}
+	return 1;
+}
+
 int bsdiff_perform(char* oldfile, char* newfile, char* patchfile)
 {
-	int fd;
-	u_char *old,*new;
-	off_t oldsize,newsize;
-	off_t *I,*V;
-	off_t scan,pos,len;
-	off_t lastscan,lastpos,lastoffset;
-	off_t oldscore,scsc;
-	off_t s,Sf,lenf,Sb,lenb;
-	off_t overlap,Ss,lens;
+	int fd = -1;
+	u_char *old = NULL, *new = NULL;
+	off_t oldsize, newsize;
+	off_t *I = NULL, *V = NULL;
+	off_t scan, pos = 0, len;
+	off_t lastscan, lastpos, lastoffset;
+	off_t oldscore, scsc;
+	off_t s, Sf, lenf, Sb, lenb;
+	off_t overlap, Ss, lens;
 	off_t i;
-	off_t dblen,eblen;
-	u_char *db,*eb;
+	off_t dblen, eblen;
+	u_char *db = NULL, *eb = NULL;
 	u_char buf[8];
 	u_char header[32];
-	FILE * pf;
-	BZFILE * pfbz2;
+	FILE *pf = NULL;
+	BZFILE *pfbz2 = NULL;
 	int bz2err;
-
-	//if(argc!=4) errx(1,"usage: %s oldfile newfile patchfile\n",argv[0]);
+	int result = 1;
 
 	/* Allocate oldsize+1 bytes instead of oldsize bytes to ensure
 		that we never try to malloc(0) and get a NULL pointer */
-	if(((fd=open(oldfile,O_RDONLY,0))<0) ||
-		((oldsize=lseek(fd,0,SEEK_END))==-1) ||
-		((old=malloc(oldsize+1))==NULL) ||
-		(lseek(fd,0,SEEK_SET)!=0) ||
-		(read(fd,old,oldsize)!=oldsize) ||
-		(close(fd)==-1)) return 1; //err(1,"%s",oldfile);
+	if ((fd = open(oldfile, O_RDONLY, 0)) < 0 || (oldsize = lseek(fd, 0, SEEK_END)) < 0 ||
+	    lseek(fd, 0, SEEK_SET) != 0)
+		goto done;
+	if ((size_t)oldsize >= SIZE_MAX / sizeof(off_t) - 1) { result = 5; goto done; }
+	if ((old = malloc((size_t)oldsize + 1)) == NULL) { result = 5; goto done; }
+	int loaded = read_exact(fd, old, oldsize);
+	int closed_fd = close(fd);
+	fd = -1;
+	if (!loaded || closed_fd == -1) goto done;
 
-	if(((I=malloc((oldsize+1)*sizeof(off_t)))==NULL) ||
-		((V=malloc((oldsize+1)*sizeof(off_t)))==NULL)) return 5;
+	if ((I = malloc(((size_t)oldsize + 1) * sizeof(off_t))) == NULL ||
+	    (V = malloc(((size_t)oldsize + 1) * sizeof(off_t))) == NULL) {
+		result = 5;
+		goto done;
+	}
 
-	qsufsort(I,V,old,oldsize);
+	qsufsort(I, V, old, oldsize);
 
 	free(V);
+	V = NULL;
 
 	/* Allocate newsize+1 bytes instead of newsize bytes to ensure
 		that we never try to malloc(0) and get a NULL pointer */
-	if(((fd=open(newfile,O_RDONLY,0))<0) ||
-		((newsize=lseek(fd,0,SEEK_END))==-1) ||
-		((new=malloc(newsize+1))==NULL) ||
-		(lseek(fd,0,SEEK_SET)!=0) ||
-		(read(fd,new,newsize)!=newsize) ||
-		(close(fd)==-1)) return 1; //err(1,"%s",newfile);
+	if ((fd = open(newfile, O_RDONLY, 0)) < 0 || (newsize = lseek(fd, 0, SEEK_END)) < 0 ||
+	    lseek(fd, 0, SEEK_SET) != 0)
+		goto done;
+	if ((size_t)newsize == SIZE_MAX) { result = 5; goto done; }
+	if ((new = malloc((size_t)newsize + 1)) == NULL) { result = 5; goto done; }
+	loaded = read_exact(fd, new, newsize);
+	closed_fd = close(fd);
+	fd = -1;
+	if (!loaded || closed_fd == -1) goto done;
 
-	if(((db=malloc(newsize+1))==NULL) ||
-		((eb=malloc(newsize+1))==NULL)) return 5; //err(1,NULL);
-	dblen=0;
-	eblen=0;
+	if ((db = malloc((size_t)newsize + 1)) == NULL ||
+	    (eb = malloc((size_t)newsize + 1)) == NULL) {
+		result = 5;
+		goto done;
+	}
+	dblen = 0;
+	eblen = 0;
 
 	/* Create the patch file */
-	if ((pf = fopen(patchfile, "w")) == NULL)
-		return 1; //err(1, "%s", patchfile);
+	if ((pf = fopen(patchfile, "wb")) == NULL)
+		goto done;
 
 	/* Header is
 		0	8	 "BSDIFF40"
@@ -259,146 +299,138 @@ int bsdiff_perform(char* oldfile, char* newfile, char* patchfile)
 		32	??	Bzip2ed ctrl block
 		??	??	Bzip2ed diff block
 		??	??	Bzip2ed extra block */
-	memcpy(header,"BSDIFF40",8);
+	memcpy(header, "BSDIFF40", 8);
 	offtout(0, header + 8);
 	offtout(0, header + 16);
 	offtout(newsize, header + 24);
 	if (fwrite(header, 32, 1, pf) != 1)
-		return 1; //err(1, "fwrite(%s)", patchfile);
+		goto done;
 
 	/* Compute the differences, writing ctrl as we go */
 	if ((pfbz2 = BZ2_bzWriteOpen(&bz2err, pf, 9, 0, 0)) == NULL)
-		return 1; //errx(1, "BZ2_bzWriteOpen, bz2err = %d", bz2err);
-	scan=0;len=0;
-	lastscan=0;lastpos=0;lastoffset=0;
-	while(scan<newsize) {
-		oldscore=0;
+		goto done;
+	scan = 0; len = 0;
+	lastscan = 0; lastpos = 0; lastoffset = 0;
+	while (scan < newsize) {
+		oldscore = 0;
 
-		for(scsc=scan+=len;scan<newsize;scan++) {
-			len=search(I,old,oldsize,new+scan,newsize-scan,
-					0,oldsize,&pos);
+		for (scsc = scan += len; scan < newsize; scan++) {
+			len = search(I, old, oldsize, new + scan, newsize - scan,
+					0, oldsize, &pos);
 
-			for(;scsc<scan+len;scsc++)
-			if((scsc+lastoffset<oldsize) &&
-				(old[scsc+lastoffset] == new[scsc]))
+			for (; scsc < scan + len; scsc++)
+			if ((scsc + lastoffset < oldsize) &&
+				(old[scsc + lastoffset] == new[scsc]))
 				oldscore++;
 
-			if(((len==oldscore) && (len!=0)) || 
-				(len>oldscore+8)) break;
+			if (((len == oldscore) && (len != 0)) ||
+				(len > oldscore + 8)) break;
 
-			if((scan+lastoffset<oldsize) &&
-				(old[scan+lastoffset] == new[scan]))
+			if ((scan + lastoffset < oldsize) &&
+				(old[scan + lastoffset] == new[scan]))
 				oldscore--;
 		};
 
-		if((len!=oldscore) || (scan==newsize)) {
-			s=0;Sf=0;lenf=0;
-			for(i=0;(lastscan+i<scan)&&(lastpos+i<oldsize);) {
-				if(old[lastpos+i]==new[lastscan+i]) s++;
+		if ((len != oldscore) || (scan == newsize)) {
+			s = 0; Sf = 0; lenf = 0;
+			for (i = 0; (lastscan + i < scan) && (lastpos + i < oldsize);) {
+				if (old[lastpos + i] == new[lastscan + i]) s++;
 				i++;
-				if(s*2-i>Sf*2-lenf) { Sf=s; lenf=i; };
+				if (s * 2 - i > Sf * 2 - lenf) { Sf = s; lenf = i; };
 			};
 
-			lenb=0;
-			if(scan<newsize) {
-				s=0;Sb=0;
-				for(i=1;(scan>=lastscan+i)&&(pos>=i);i++) {
-					if(old[pos-i]==new[scan-i]) s++;
-					if(s*2-i>Sb*2-lenb) { Sb=s; lenb=i; };
+			lenb = 0;
+			if (scan < newsize) {
+				s = 0; Sb = 0;
+				for (i = 1; (scan >= lastscan + i) && (pos >= i); i++) {
+					if (old[pos - i] == new[scan - i]) s++;
+					if (s * 2 - i > Sb * 2 - lenb) { Sb = s; lenb = i; };
 				};
 			};
 
-			if(lastscan+lenf>scan-lenb) {
-				overlap=(lastscan+lenf)-(scan-lenb);
-				s=0;Ss=0;lens=0;
-				for(i=0;i<overlap;i++) {
-					if(new[lastscan+lenf-overlap+i]==
-					   old[lastpos+lenf-overlap+i]) s++;
-					if(new[scan-lenb+i]==
-					   old[pos-lenb+i]) s--;
-					if(s>Ss) { Ss=s; lens=i+1; };
+			if (lastscan + lenf > scan - lenb) {
+				overlap = (lastscan + lenf) - (scan - lenb);
+				s = 0; Ss = 0; lens = 0;
+				for (i = 0; i < overlap; i++) {
+					if (new[lastscan + lenf - overlap + i] ==
+					   old[lastpos + lenf - overlap + i]) s++;
+					if (new[scan - lenb + i] ==
+					   old[pos - lenb + i]) s--;
+					if (s > Ss) { Ss = s; lens = i + 1; };
 				};
 
-				lenf+=lens-overlap;
-				lenb-=lens;
+				lenf += lens - overlap;
+				lenb -= lens;
 			};
 
-			for(i=0;i<lenf;i++)
-				db[dblen+i]=new[lastscan+i]-old[lastpos+i];
-			for(i=0;i<(scan-lenb)-(lastscan+lenf);i++)
-				eb[eblen+i]=new[lastscan+lenf+i];
+			for (i = 0; i < lenf; i++)
+				db[dblen + i] = new[lastscan + i] - old[lastpos + i];
+			for (i = 0; i < (scan - lenb) - (lastscan + lenf); i++)
+				eb[eblen + i] = new[lastscan + lenf + i];
 
-			dblen+=lenf;
-			eblen+=(scan-lenb)-(lastscan+lenf);
+			dblen += lenf;
+			eblen += (scan - lenb) - (lastscan + lenf);
 
-			offtout(lenf,buf);
+			offtout(lenf, buf);
 			BZ2_bzWrite(&bz2err, pfbz2, buf, 8);
-			if (bz2err != BZ_OK)
-				return 1; //errx(1, "BZ2_bzWrite, bz2err = %d", bz2err);
+			if (bz2err != BZ_OK) goto done;
 
-			offtout((scan-lenb)-(lastscan+lenf),buf);
+			offtout((scan - lenb) - (lastscan + lenf), buf);
 			BZ2_bzWrite(&bz2err, pfbz2, buf, 8);
-			if (bz2err != BZ_OK)
-				return 1; //errx(1, "BZ2_bzWrite, bz2err = %d", bz2err);
+			if (bz2err != BZ_OK) goto done;
 
-			offtout((pos-lenb)-(lastpos+lenf),buf);
+			offtout((pos - lenb) - (lastpos + lenf), buf);
 			BZ2_bzWrite(&bz2err, pfbz2, buf, 8);
-			if (bz2err != BZ_OK)
-				return 1; //errx(1, "BZ2_bzWrite, bz2err = %d", bz2err);
+			if (bz2err != BZ_OK) goto done;
 
-			lastscan=scan-lenb;
-			lastpos=pos-lenb;
-			lastoffset=pos-scan;
+			lastscan = scan - lenb;
+			lastpos = pos - lenb;
+			lastoffset = pos - scan;
 		};
 	};
 	BZ2_bzWriteClose(&bz2err, pfbz2, 0, NULL, NULL);
-	if (bz2err != BZ_OK)
-		return 1; //errx(1, "BZ2_bzWriteClose, bz2err = %d", bz2err);
+	pfbz2 = NULL;
+	if (bz2err != BZ_OK) goto done;
 
 	/* Compute size of compressed ctrl data */
-	if ((len = ftello(pf)) == -1)
-		return 1; //err(1, "ftello");
-	offtout(len-32, header + 8);
+	if ((len = ftello(pf)) == -1) goto done;
+	offtout(len - 32, header + 8);
 
 	/* Write compressed diff data */
-	if ((pfbz2 = BZ2_bzWriteOpen(&bz2err, pf, 9, 0, 0)) == NULL)
-		return 1; //errx(1, "BZ2_bzWriteOpen, bz2err = %d", bz2err);
-	BZ2_bzWrite(&bz2err, pfbz2, db, dblen);
-	if (bz2err != BZ_OK)
-		return 1; //errx(1, "BZ2_bzWrite, bz2err = %d", bz2err);
+	if ((pfbz2 = BZ2_bzWriteOpen(&bz2err, pf, 9, 0, 0)) == NULL) goto done;
+	if (!bz_write_exact(pfbz2, db, dblen, &bz2err)) goto done;
 	BZ2_bzWriteClose(&bz2err, pfbz2, 0, NULL, NULL);
-	if (bz2err != BZ_OK)
-		return 1; //errx(1, "BZ2_bzWriteClose, bz2err = %d", bz2err);
+	pfbz2 = NULL;
+	if (bz2err != BZ_OK) goto done;
 
 	/* Compute size of compressed diff data */
-	if ((newsize = ftello(pf)) == -1)
-		return 1; //err(1, "ftello");
+	if ((newsize = ftello(pf)) == -1) goto done;
 	offtout(newsize - len, header + 16);
 
 	/* Write compressed extra data */
-	if ((pfbz2 = BZ2_bzWriteOpen(&bz2err, pf, 9, 0, 0)) == NULL)
-		return 1; //errx(1, "BZ2_bzWriteOpen, bz2err = %d", bz2err);
-	BZ2_bzWrite(&bz2err, pfbz2, eb, eblen);
-	if (bz2err != BZ_OK)
-		return 1; //errx(1, "BZ2_bzWrite, bz2err = %d", bz2err);
+	if ((pfbz2 = BZ2_bzWriteOpen(&bz2err, pf, 9, 0, 0)) == NULL) goto done;
+	if (!bz_write_exact(pfbz2, eb, eblen, &bz2err)) goto done;
 	BZ2_bzWriteClose(&bz2err, pfbz2, 0, NULL, NULL);
-	if (bz2err != BZ_OK)
-		return 1; //errx(1, "BZ2_bzWriteClose, bz2err = %d", bz2err);
+	pfbz2 = NULL;
+	if (bz2err != BZ_OK) goto done;
 
 	/* Seek to the beginning, write the header, and close the file */
-	if (fseeko(pf, 0, SEEK_SET))
-		return 1; //err(1, "fseeko");
-	if (fwrite(header, 32, 1, pf) != 1)
-		return 1; //err(1, "fwrite(%s)", patchfile);
-	if (fclose(pf))
-		return 1; //err(1, "fclose");
+	if (fseeko(pf, 0, SEEK_SET)) goto done;
+	if (fwrite(header, 32, 1, pf) != 1) goto done;
+	int closed_pf = fclose(pf);
+	pf = NULL;
+	if (closed_pf) goto done;
+	result = 0;
 
-	/* Free the memory we used */
+done:
+	if (pfbz2) BZ2_bzWriteClose(&bz2err, pfbz2, 1, NULL, NULL);
+	if (pf) fclose(pf);
+	if (fd >= 0) close(fd);
 	free(db);
 	free(eb);
+	free(V);
 	free(I);
 	free(old);
 	free(new);
-
-	return 0;
+	return result;
 }
