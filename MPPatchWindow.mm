@@ -1,4 +1,5 @@
 #import "MPPatchWindow.h"
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "MPSettings.h"
 #import "MPPatchPanel.h"
 
@@ -47,8 +48,8 @@ static mbFlipWindow* _flipper;
     NSString *source = txtRomPath.stringValue;
     NSString *output = txtOutputPath.stringValue;
     BOOL ignore = MPSettings.IgnoreChecksum;
-    lblStatus.stringValue = @"Applying patch…";
-    [self runPatchWithPanel:pnlPatching progress:barProgress output:output successTitle:@"File patched" work:^{
+    [self runPatchWithPanel:pnlPatching progress:barProgress status:lblStatus message:@"Applying patch…"
+                     output:output successTitle:@"File patched" work:^{
         return [MPPatchEngine applyPatch:patch toFile:source output:output ignoreChecksum:ignore];
     }];
 }
@@ -92,7 +93,12 @@ static mbFlipWindow* _flipper;
     if (source.length) {
         NSString *name = source.lastPathComponent;
         NSString *suggestion = [name.stringByDeletingPathExtension stringByAppendingString:@" (patched)"];
-        if (name.pathExtension.length) suggestion = [suggestion stringByAppendingPathExtension:name.pathExtension];
+        if (name.pathExtension.length) {
+            suggestion = [suggestion stringByAppendingPathExtension:name.pathExtension];
+            UTType *type = [UTType typeWithFilenameExtension:name.pathExtension];
+            if (type) fbox.allowedContentTypes = @[type];
+            fbox.allowsOtherFileTypes = YES;
+        }
         fbox.nameFieldStringValue = suggestion;
         fbox.directoryURL = [NSURL fileURLWithPath:source.stringByDeletingLastPathComponent isDirectory:YES];
     }

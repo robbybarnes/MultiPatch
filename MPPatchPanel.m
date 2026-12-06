@@ -2,9 +2,11 @@
 
 @implementation NSWindow (MPPatchPanel)
 - (void)runPatchWithPanel:(NSPanel *)panel progress:(NSProgressIndicator *)progress
+                   status:(NSTextField *)status message:(NSString *)message
                    output:(NSString *)output successTitle:(NSString *)successTitle
                      work:(MPPatchResult *(^)(void))work {
     if (self.attachedSheet || panel.sheetParent) return;
+    status.stringValue = message;
     [self beginSheet:panel completionHandler:nil];
     [progress startAnimation:self];
 

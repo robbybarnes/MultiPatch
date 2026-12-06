@@ -106,8 +106,8 @@
     NSString *modified = txtModFile.stringValue;
     NSString *output = txtPatchFile.stringValue;
     PatchFormat format = currentFormat;
-    lblStatus.stringValue = @"Creating patch…";
-    [self runPatchWithPanel:pnlPatching progress:barProgress output:output successTitle:@"Patch created" work:^{
+    [self runPatchWithPanel:pnlPatching progress:barProgress status:lblStatus message:@"Creating patch…"
+                     output:output successTitle:@"Patch created" work:^{
         return [MPPatchEngine createPatch:format original:original modified:modified output:output];
     }];
 }
