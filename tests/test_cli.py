@@ -595,11 +595,49 @@ class PatchTests(unittest.TestCase):
                 self.assertEqual(self.output.read_bytes(), self.modified.read_bytes())
                 self.output.unlink()
 
+        # --format decides the encoder even when the extension names another format.
+        for fmt, ext in (("ips", "bps"), ("ppf", "ips"), ("bsdiff", "ppf"), ("bps", "delta")):
+            with self.subTest(fmt=fmt, ext=ext):
+                patch = self.dir / f"override-{fmt}.{ext}"
+                self.cli("--create", "--format", fmt, self.source, self.modified, patch)
+                self.assertTrue(patch.read_bytes().startswith(SIGNATURES[fmt]))
+        # Both BPS encoders write the same signature, so compare their output to tell them apart.
+        linear, delta = self.dir / "linear.bps", self.dir / "delta.bps"
+        self.cli("--create", "--format", "bps-linear", self.source, self.modified, linear)
+        self.cli("--create", "--format", "bps-delta", self.source, self.modified, delta)
+        self.assertNotEqual(linear.read_bytes(), delta.read_bytes())
+        self.assertEqual(delta.read_bytes(), (self.dir / "override-bps.delta").read_bytes())
+
         bad = self.dir / "not-a-patch.bin"
         bad.write_bytes(b"hello world")
         self.cli("--detect", bad, success=False)
         self.cli("--create", "--format", "bogus", self.source, self.modified, self.dir / "out.patch", success=False)
         self.cli("--apply", "--format", "bps", bad, self.source, self.output, success=False)
+
+
+    def test_ppf_cli_is_quiet_and_never_prompts(self):
+        patch = self.dir / "edit.ppf"
+        created = self.cli("--create", self.source, self.modified, patch)
+        self.assertEqual(created.stdout.strip(), b"Patch created!")
+        # A description and file_id.diz from the patch must not be echoed to the terminal.
+        data = bytearray(patch.read_bytes())
+        data[6:56] = b"\x1b]0;description\x07".ljust(50)
+        patch.write_bytes(bytes(data) + b"@BEGIN_FILE_ID.DIZ" + b"\x1b[2Jdiz" + b"@END_FILE_ID.DIZ" + struct.pack("<H", 7))
+        applied = self.cli("--apply", patch, self.source, self.output)
+        self.assertEqual(applied.stdout.strip(), b"Done patching!")
+        self.assertEqual(self.output.read_bytes(), self.modified.read_bytes())
+        # The library's command-line build asked "continue ? (y/n)" on stdin when validation
+        # failed, and a "y" applied the patch to the wrong file.
+        wrong = bytearray(self.source.read_bytes())
+        wrong[0x9320] ^= 0xFF
+        self.source.write_bytes(wrong)
+        self.output.unlink()
+        env = dict(os.environ, TMPDIR=str(self.dir) + "/")
+        result = subprocess.run([CLI, "--apply", patch, self.source, self.output], cwd=self.dir, env=env,
+                                input=b"y\ny\n", capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 1, result)
+        self.assertIn(b"failed validation", result.stderr)
+        self.assertFalse(self.output.exists())
 
 
 if __name__ == "__main__":
