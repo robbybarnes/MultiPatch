@@ -72,7 +72,17 @@ static int publishNewFile(int stageFD, int parentFD, const char *name) {
     if (renameatx_np(stageFD, "output", parentFD, name, RENAME_EXCL) == 0) return 0;
     if (errno != ENOTSUP && errno != EOPNOTSUPP) return -1;
     // linkat also publishes a complete file exclusively. Cleanup removes the staging link.
-    return linkat(stageFD, "output", parentFD, name, 0);
+    if (linkat(stageFD, "output", parentFD, name, 0) == 0) return 0;
+    if (errno != ENOTSUP && errno != EOPNOTSUPP) return -1;
+    // Removable media (FAT32/ExFAT) supports neither RENAME_EXCL nor hard links.
+    // Re-verify absence right before renaming so a concurrent file is not silently overwritten.
+    struct stat check;
+    if (fstatat(parentFD, name, &check, AT_SYMLINK_NOFOLLOW) == 0) {
+        errno = EEXIST;
+        return -1;
+    }
+    if (errno != ENOENT) return -1;
+    return renameat(stageFD, "output", parentFD, name);
 }
 
 static MPPatchResult *writeOutput(NSString *first, NSString *second, NSString *destination,
@@ -122,13 +132,15 @@ static MPPatchResult *writeOutput(NSString *first, NSString *second, NSString *d
             if (fstatat(parentFD, name, &current, AT_SYMLINK_NOFOLLOW) || !sameFile(existing, current)) {
                 return fileError(@"The destination changed during patching. Choose the output again.");
             }
-            if (fchmodat(stageFD, "output", existing.st_mode & 0777, 0) || renameat(stageFD, "output", parentFD, name)) {
+            // Non-POSIX filesystems (ExFAT/FAT32/SMB) may reject chmod; still replace the destination.
+            if (fchmodat(stageFD, "output", existing.st_mode & 0777, 0) &&
+                errno != ENOTSUP && errno != EOPNOTSUPP && errno != EINVAL && errno != EPERM) {
+                return systemError(@"Could not preserve destination permissions.");
+            }
+            if (renameat(stageFD, "output", parentFD, name)) {
                 return systemError(@"Could not replace the destination with the completed file.");
             }
         } else if (publishNewFile(stageFD, parentFD, name)) {
-            if (errno == ENOTSUP || errno == EOPNOTSUPP) {
-                return fileError(@"This volume cannot safely publish a new file. Save locally and copy the result to the volume.");
-            }
             return systemError(@"Could not publish the completed file.");
         }
         return result;
@@ -150,7 +162,17 @@ static MPPatchResult *writeOutput(NSString *first, NSString *second, NSString *d
     if (fd < 0) return UNKNOWNPAT;
     unsigned char header[8];
     struct stat metadata;
-    ssize_t count = fstat(fd, &metadata) == 0 && S_ISREG(metadata.st_mode) ? read(fd, header, sizeof(header)) : -1;
+    ssize_t count = -1;
+    if (fstat(fd, &metadata) == 0 && S_ISREG(metadata.st_mode)) {
+        size_t total = 0;
+        while (total < sizeof(header)) {
+            ssize_t got = read(fd, header + total, sizeof(header) - total);
+            if (got < 0 && errno == EINTR) continue;
+            if (got <= 0) break;
+            total += (size_t)got;
+        }
+        count = (ssize_t)total;
+    }
     close(fd);
     if (count <= 0) return UNKNOWNPAT;
     for (NSUInteger i = 0; i < MPFormatCount; i++) {

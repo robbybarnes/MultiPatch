@@ -26,8 +26,8 @@ checksum preference or `--apply --ignore-checksum` in the CLI.
 
 Create and Apply stage the result beside the destination. Existing files are
 replaced after the codec finishes. New files use an exclusive rename or a hard
-link so a file that appears during the operation is preserved. If a volume
-supports neither operation, save locally and copy the completed file to it.
+link so a file that appears during the operation is preserved, falling back to
+a checked rename on volumes such as FAT32/ExFAT that support neither.
 
 ## License
 MultiPatch is built using open source code taken from various sources. The code for each patching algorithm used falls under different licenses, and any changes made will need to adhere to the specific license for that code. The MultiPatch application itself is released under the GPL in an effort to be compatible with the licenses of the patching libraries contained within. The licenses employed by each patching library used are listed below:

@@ -42,6 +42,8 @@ static void
 xd3_lzma_destroy (xd3_stream *stream, xd3_sec_stream *sec_stream)
 {
   xd3_lzma_stream *ls = (xd3_lzma_stream*) sec_stream;
+  /* xd3_free_stream destroys all three section streams, including ones never allocated. */
+  if (ls == NULL) return;
   lzma_end (&ls->lzma);
   xd3_free (stream, ls);
 }
