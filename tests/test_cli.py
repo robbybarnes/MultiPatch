@@ -571,6 +571,36 @@ class PatchTests(unittest.TestCase):
         self.assertIn(b"Warning", warn.stderr)
         self.assertTrue(same.read_bytes().startswith(b"BPS1"))
 
+    def test_cli_help_version_detect_and_format_flag(self):
+        help_res = self.cli("--help")
+        self.assertIn(b"Usage:", help_res.stdout)
+        short_help = self.cli("-h")
+        self.assertIn(b"--format", short_help.stdout)
+        ver_res = self.cli("--version")
+        self.assertIn(b"cmdMultiPatch 2.1", ver_res.stdout)
+
+        # Create Linear BPS and IPS with arbitrary custom extensions via --format.
+        for fmt, sig, label in (
+            ("bps-linear", b"BPS1", b"BPS"),
+            ("ips", b"PATCH", b"IPS"),
+            ("xdelta", b"\xd6\xc3\xc4\x00", b"XDelta"),
+        ):
+            with self.subTest(fmt=fmt):
+                patch = self.dir / f"custom-{fmt}.custom"
+                self.cli("--create", "--format", fmt, self.source, self.modified, patch)
+                self.assertTrue(patch.read_bytes().startswith(sig))
+                detected = self.cli("--detect", patch)
+                self.assertEqual(detected.stdout.strip(), label)
+                self.cli("--apply", patch, self.source, self.output)
+                self.assertEqual(self.output.read_bytes(), self.modified.read_bytes())
+                self.output.unlink()
+
+        bad = self.dir / "not-a-patch.bin"
+        bad.write_bytes(b"hello world")
+        self.cli("--detect", bad, success=False)
+        self.cli("--create", "--format", "bogus", self.source, self.modified, self.dir / "out.patch", success=False)
+        self.cli("--apply", "--format", "bps", bad, self.source, self.output, success=False)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
