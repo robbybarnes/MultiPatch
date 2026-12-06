@@ -45,7 +45,8 @@ MultiPatch is built using open source code taken from various sources. The code 
 
 ## Build and test
 
-This personal fork targets macOS 12 or later. Install Xcode, select it with
+This personal fork targets macOS 12 or later. It does not check for updates; rebuild
+from this repository to update. Install Xcode, select it with
 `xcode-select`, and install the XZ headers with `brew install xz`. Both
 executables link against the macOS SDK's liblzma.
 

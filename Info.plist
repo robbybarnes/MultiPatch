@@ -28,9 +28,5 @@
 	<string>MainMenu</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
-	<key>SUFeedURL</key>
-	<string>https://projects.sappharad.com/multipatch/updates.xml</string>
-	<key>SUPublicEDKey</key>
-	<string>+7ywXeKrCtS7IS8YVAYWkVYGVIkWmp8NMBcW3C2ZdiI=</string>
 </dict>
 </plist>

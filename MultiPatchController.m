@@ -8,7 +8,6 @@
 #import "MultiPatchController.h"
 #import "MPSettings.h"
 #import "MPPatchPanel.h"
-#import <Sparkle/Sparkle.h>
 
 @implementation MultiPatchController
 
@@ -26,15 +25,8 @@
 }
 
 - (IBAction)showPreferences:(id)sender {
-    SUUpdater* sparkle = [SUUpdater sharedUpdater];
-    _chkCheckForUpdates.state = sparkle.automaticallyChecksForUpdates ? NSOnState : NSOffState;
     _chkIgnoreChecksum.state = MPSettings.IgnoreChecksum ? NSOnState : NSOffState;
     [_wndPreferences makeKeyAndOrderFront:self];
-}
-
-- (IBAction)chkCheckForUpdates_Changed:(id)sender {
-    SUUpdater* sparkle = [SUUpdater sharedUpdater];
-    sparkle.automaticallyChecksForUpdates = (_chkCheckForUpdates.state == NSOnState);
 }
 
 - (IBAction)chkIgnoreChecksum_Changed:(id)sender {
