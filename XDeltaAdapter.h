@@ -10,7 +10,6 @@
 #import "MPPatchResult.h"
 
 @interface XDeltaAdapter : NSObject {}
-+(MPPatchResult*)ApplyPatch:(NSString*)patch toFile:(NSString*)input andCreate:(NSString*)output;
-int code (int encode, FILE* InFile, FILE* SrcFile, FILE* OutFile, int BufSize);
++(MPPatchResult*)ApplyPatch:(NSString*)patch toFile:(NSString*)input andCreate:(NSString*)output ignoreChecksum:(BOOL)ignoreChecksum;
 +(MPPatchResult*)CreatePatch:(NSString*)orig withMod:(NSString*)modify andCreate:(NSString*)output;
 @end

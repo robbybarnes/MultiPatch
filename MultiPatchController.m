@@ -17,12 +17,13 @@
     //User tries patching, program notifies them that their input file is wrong.
     //User goes into preferences and disables the check and applies patch again.
     //User gets a file that might work, but might not, since their input was wrong.
-    MPSettings.IgnoreXDeltaChecksum = NO;
+    MPSettings.IgnoreChecksum = NO;
 }
 
 - (IBAction)showPreferences:(id)sender {
     SUUpdater* sparkle = [SUUpdater sharedUpdater];
     _chkCheckForUpdates.state = sparkle.automaticallyChecksForUpdates ? NSOnState : NSOffState;
+    _chkIgnoreChecksum.state = MPSettings.IgnoreChecksum ? NSOnState : NSOffState;
     [_wndPreferences makeKeyAndOrderFront:self];
 }
 
@@ -31,7 +32,7 @@
     sparkle.automaticallyChecksForUpdates = (_chkCheckForUpdates.state == NSOnState);
 }
 
-- (IBAction)chkIgnoreXdelta_Changed:(id)sender {
-    MPSettings.IgnoreXDeltaChecksum = (_chkIgnoreXDelta.state==NSOnState);
+- (IBAction)chkIgnoreChecksum_Changed:(id)sender {
+    MPSettings.IgnoreChecksum = (_chkIgnoreChecksum.state==NSOnState);
 }
 @end

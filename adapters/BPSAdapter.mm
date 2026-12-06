@@ -7,10 +7,10 @@
 #include "flips/flips.h"
 
 @implementation BPSAdapter
-+(MPPatchResult*)ApplyPatch:(NSString*)patch toFile:(NSString*)input andCreate:(NSString*)output{
++(MPPatchResult*)ApplyPatch:(NSString*)patch toFile:(NSString*)input andCreate:(NSString*)output ignoreChecksum:(BOOL)ignoreChecksum{
     struct manifestinfo manifestinfo={false, false, NULL};
     errorinfo result = ApplyPatch([patch fileSystemRepresentation],
-                                  [input fileSystemRepresentation], NO, //<-- Do not verify input param
+                                  [input fileSystemRepresentation], !ignoreChecksum,
                                   [output fileSystemRepresentation], &manifestinfo, NO);
     
     if(result.level == el_warning){

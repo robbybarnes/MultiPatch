@@ -18,6 +18,7 @@
     IBOutlet NSTextField *lblStatus;
     IBOutlet NSProgressIndicator *barProgress;
     IBOutlet NSView *vwFormatPicker;
+    NSSavePanel *outputPanel;
     IBOutlet NSPopUpButton *ddFormats;
 }
 - (IBAction)btnPickOrig:(id)sender;

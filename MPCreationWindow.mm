@@ -4,14 +4,7 @@
 //
 
 #import "MPCreationWindow.h"
-#import "XDeltaAdapter.h"
-#import "IPSAdapter.h"
-#import "PPFAdapter.h"
-#import "BSdiffAdapter.h"
-#import "BPSAdapter.h"
-#import "UPSAdapter.h"
-#import "MPPatchResult.h"
-
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 @implementation MPCreationWindow
 
 -(void)close{
@@ -67,80 +60,43 @@
 
 - (IBAction)btnPickOutput:(id)sender{
     NSSavePanel *fbox = [NSSavePanel savePanel];
+    outputPanel = fbox;
 	[fbox setExtensionHidden:NO];
     [ddFormats removeAllItems];
-    //Put Delta BPS on top because it's the preferred format.
-    [ddFormats addItemWithTitle:@"Delta BPS Patch (*.bps)"];
-    [ddFormats addItemWithTitle:@"Linear BPS Patch (*.bps)"];
-    //[ddFormats addItemWithTitle:@"UPS Patch (*.ups)"];
-    //FLIPS does not create UPS. It's deprecated anyway, so use BPS instead
-    [ddFormats addItemWithTitle:@"IPS Patch (*.ips)"];
-    [ddFormats addItemWithTitle:@"PPF Patch (*.ppf)"];
-    [ddFormats addItemWithTitle:@"XDelta Patch (*.delta)"];
-    [ddFormats addItemWithTitle:@"BSDiff Patch (*.bdf)"];
+    for (NSNumber *number in [MPPatchEngine creationFormats]) {
+        PatchFormat format = (PatchFormat)number.integerValue;
+        NSString *title = [NSString stringWithFormat:@"%@ (*.%@)", [MPPatchEngine nameForFormat:format],
+                           [MPPatchEngine extensionsForFormat:format].firstObject];
+        [ddFormats addItemWithTitle:title];
+        ddFormats.lastItem.tag = format;
+    }
+    if (currentFormat != UNKNOWNPAT) [ddFormats selectItemWithTag:currentFormat];
+    ddFormats.target = self;
+    ddFormats.action = @selector(outputFormatChanged:);
     [fbox setAccessoryView:vwFormatPicker];
+    [self outputFormatChanged:ddFormats];
+    if (txtPatchFile.stringValue.length) {
+        fbox.directoryURL = [NSURL fileURLWithPath:txtPatchFile.stringValue.stringByDeletingLastPathComponent isDirectory:YES];
+        fbox.nameFieldStringValue = txtPatchFile.stringValue.lastPathComponent;
+    }
     [fbox beginSheetModalForWindow:self completionHandler:^(NSInteger result) {
-        [self selOutputPanelEnd:fbox returnCode:result];
+        if (result == NSModalResponseOK) {
+            currentFormat = (PatchFormat)ddFormats.selectedTag;
+            [txtPatchFile setStringValue:fbox.URL.path];
+            [lblPatchFormat setStringValue:[MPPatchEngine nameForFormat:currentFormat]];
+            [btnCreatePatch setEnabled:YES];
+        }
+        outputPanel = nil;
     }];
 }
 
-- (void)selOutputPanelEnd:(NSSavePanel*)panel returnCode:(long)returnCode{
-	if(returnCode == NSOKButton){
-		NSString* selfile = [[panel URL] path];
-        bool bps_delta = false;
-        if([[ddFormats titleOfSelectedItem] hasPrefix:@"UPS"] && ![selfile hasSuffix:@".ups"]){
-            selfile = [selfile stringByAppendingString:@".ups"];
-        }
-        else if([[ddFormats titleOfSelectedItem] hasPrefix:@"Linear BPS"] && ![selfile hasSuffix:@".bps"]){
-            selfile = [selfile stringByAppendingString:@".bps"];
-        }
-        else if([[ddFormats titleOfSelectedItem] hasPrefix:@"Delta BPS"] && ![selfile hasSuffix:@".bps"]){
-            selfile = [selfile stringByAppendingString:@".bps"];
-            bps_delta = true;
-        }
-        else if([[ddFormats titleOfSelectedItem] hasPrefix:@"IPS"] && ![selfile hasSuffix:@".ips"]){
-            selfile = [selfile stringByAppendingString:@".ips"];
-        }
-        else if([[ddFormats titleOfSelectedItem] hasPrefix:@"PPF"] && ![selfile hasSuffix:@".ppf"]){
-            selfile = [selfile stringByAppendingString:@".ppf"];
-        }
-        else if([[ddFormats titleOfSelectedItem] hasPrefix:@"XDelta"] && ![selfile hasSuffix:@".delta"]){
-            selfile = [selfile stringByAppendingString:@".delta"];
-        }
-        else if([[ddFormats titleOfSelectedItem] hasPrefix:@"BSDiff"] && ![selfile hasSuffix:@".bdf"]){
-            selfile = [selfile stringByAppendingString:@".bdf"];
-        }
-        [txtPatchFile setStringValue:selfile];
-        currentFormat = [MPPatchWindow detectPatchFormat:selfile];
-        if(currentFormat == IPSPAT){
-            [lblPatchFormat setStringValue:@"IPS Patch"];
-        }
-        /*else if(currentFormat == UPSPAT){
-            [lblPatchFormat setStringValue:@"UPS Patch"];
-        }*/
-        else if(currentFormat == XDELTAPAT){
-            [lblPatchFormat setStringValue:@"XDelta Patch"];
-        }
-        else if(currentFormat == PPFPAT){
-            [lblPatchFormat setStringValue:@"PPF Patch"];
-        }
-        else if(currentFormat == BSDIFFPAT){
-            [lblPatchFormat setStringValue:@"BSDiff Patch"];
-        }
-        else if(currentFormat == BPSPAT){
-            if(bps_delta){
-                [lblPatchFormat setStringValue:@"BPS Patch (Delta)"];
-                currentFormat = BPSDELTA;
-            }
-            else{
-                [lblPatchFormat setStringValue:@"BPS Patch (Linear)"];
-            }
-        }
-        else{
-            [lblPatchFormat setStringValue:@"Unknown"];
-        }
-        [btnCreatePatch setEnabled:currentFormat!=UNKNOWNPAT];
-	}
+- (void)outputFormatChanged:(id)sender {
+    NSMutableArray<UTType *> *types = [NSMutableArray array];
+    for (NSString *extension in [MPPatchEngine extensionsForFormat:(PatchFormat)ddFormats.selectedTag]) {
+        UTType *type = [UTType typeWithFilenameExtension:extension];
+        if (type && ![types containsObject:type]) [types addObject:type];
+    }
+    outputPanel.allowedContentTypes = types;
 }
 
 - (IBAction)btnCreatePatch:(id)sender{
@@ -157,7 +113,7 @@
             //Make a sheet
             [barProgress setUsesThreadedAnimation:YES]; //Make sure it animates.
 			[barProgress startAnimation:self];
-			MPPatchResult* errMsg = [self CreatePatch:origPath :modPath :patchPath];
+			MPPatchResult* errMsg = [MPPatchEngine createPatch:currentFormat original:origPath modified:modPath output:patchPath];
 			[barProgress stopAnimation:self];
 			[NSApp endSheet:pnlPatching]; //Tell the sheet we're done.
 			[pnlPatching orderOut:self]; //Lets hide the sheet.
@@ -167,12 +123,10 @@
 			}
             else if(errMsg.IsWarning){
                 NSRunAlertPanel(@"Patch creation finished with warning.", errMsg.Message, @"Okay", nil, nil);
-                [errMsg release];
                 errMsg = nil;
             }
 			else{
 				NSRunAlertPanel(@"Patch creation failed.", errMsg.Message, @"Okay", nil, nil);
-				[errMsg release];
 				errMsg = nil;
 			}
 		}
@@ -191,29 +145,4 @@
     [flipper flip:self to:wndApplyPatch];
 }
 
-- (MPPatchResult*)CreatePatch:(NSString*)origFile :(NSString*)modFile :(NSString*)createFile{
-    MPPatchResult* retval = nil;
-	if(currentFormat == UPSPAT){
-		retval = [UPSAdapter CreatePatch:origFile withMod:modFile andCreate:createFile];
-	}
-	else if(currentFormat == IPSPAT){
-		retval = [IPSAdapter CreatePatch:origFile withMod:modFile andCreate:createFile];
-	}
-	else if(currentFormat == XDELTAPAT){
-        retval = [XDeltaAdapter CreatePatch:origFile withMod:modFile andCreate:createFile];
-	}
-	else if(currentFormat == PPFPAT){
-		retval = [PPFAdapter CreatePatch:origFile withMod:modFile andCreate:createFile];
-	}
-    else if(currentFormat == BSDIFFPAT){
-        retval = [BSdiffAdapter CreatePatch:origFile withMod:modFile andCreate:createFile];
-    }
-    else if(currentFormat == BPSPAT){
-        retval = [BPSAdapter CreatePatchLinear:origFile withMod:modFile andCreate:createFile];
-    }
-    else if(currentFormat == BPSDELTA){
-        retval = [BPSAdapter CreatePatchDelta:origFile withMod:modFile andCreate:createFile];
-    }
-	return retval;
-}
 @end
