@@ -14,6 +14,10 @@ if __name__ == "__main__" and len(sys.argv) > 1 and not sys.argv[1].startswith("
     CLI = Path(sys.argv.pop(1)).resolve()
 
 
+SIGNATURES = {"ips": b"PATCH", "bps": b"BPS1", "ppf": b"PPF3", "delta": b"\xd6\xc3\xc4\x00",
+              "bsdiff": b"BSDIFF40"}
+
+
 def crc(data):
     return struct.pack("<I", zlib.crc32(data))
 
@@ -68,6 +72,8 @@ class PatchTests(unittest.TestCase):
             with self.subTest(ext=ext):
                 patch = self.dir / ("edit." + ext)
                 self.cli("--create", self.source, self.modified, patch)
+                # Applying detects content, so check the extension selected the matching encoder.
+                self.assertTrue(patch.read_bytes().startswith(SIGNATURES[ext]), ext)
                 renamed = patch.rename(self.dir / "renamed.patch")
                 self.cli("--apply", renamed, self.source, self.output)
                 self.assertEqual(self.output.read_bytes(), self.modified.read_bytes())
@@ -82,7 +88,10 @@ class PatchTests(unittest.TestCase):
             self.assertEqual(self.output.read_bytes(), self.modified.read_bytes())
             self.output.unlink()
         self.cli("--create", self.source, self.modified, self.dir / "unknown.txt", success=False)
-        self.cli("--create", "--ignore-checksum", self.source, self.modified, self.output, success=False)
+        flagged = self.dir / "flagged.bps"
+        result = self.cli("--create", "--ignore-checksum", self.source, self.modified, flagged, success=False)
+        self.assertIn(b"Usage", result.stdout + result.stderr)
+        self.assertFalse(flagged.exists())
 
     def test_xdelta_override_warning(self):
         patch = self.dir / "checksummed.delta"
