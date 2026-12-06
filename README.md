@@ -36,7 +36,9 @@ git submodule update --init --recursive
 scripts/build-and-test.sh
 ```
 
-The script builds the unsigned Release app and CLI in `build/Build/Products/Release`
-and runs the patch tests. For a custom XZ installation, set `XZ_INCLUDE_DIR` to
-the directory containing `lzma.h`. When building in Xcode, set the same
-user-defined build setting on the project. CI exercises both builds on macOS 15.
+The script builds universal (Apple Silicon and Intel) unsigned Release products in `build/Build/Products/Release`
+and runs the patch tests. Standard Homebrew installations also work directly
+in Xcode. For a custom XZ installation, set `XZ_INCLUDE_DIR` to the directory
+containing `lzma.h` when invoking the script or `xcodebuild`. Set
+`DERIVED_DATA_DIR` to place the script's build products elsewhere. CI builds
+both architectures and exercises the CLI on its native macOS 15 runner.

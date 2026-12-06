@@ -9,7 +9,9 @@ import tempfile
 import unittest
 import zlib
 
-CLI = Path(sys.argv.pop(1)).resolve()
+CLI = Path(__file__).resolve().parents[1] / "build/Build/Products/Release/cmdMultiPatch"
+if __name__ == "__main__" and len(sys.argv) > 1 and not sys.argv[1].startswith("-"):
+    CLI = Path(sys.argv.pop(1)).resolve()
 
 
 def crc(data):
@@ -45,6 +47,20 @@ class PatchTests(unittest.TestCase):
         result = subprocess.run([CLI, *args], cwd=self.dir, env=env, capture_output=True, timeout=30)
         self.assertEqual(result.returncode == 0, success, result)
         return result
+
+    def test_lzma_compressed_xdelta(self):
+        # xdelta3 3.1.0 with XD3_SEC_LZMA | XD3_NOCOMPRESS | XD3_ADLER32.
+        # NOCOMPRESS forces literal data into the LZMA-compressed VCDIFF section.
+        patch = Path(__file__).resolve().parent / "fixtures" / "secondary-lzma.delta"
+        self.cli("--apply", patch, self.source, self.output)
+        self.assertEqual(self.output.read_bytes(), (b"MultiPatch LZMA fixture" * 90)[:2048])
+
+    def test_apply_only_creation_is_rejected(self):
+        for ext in ("ups", "rup"):
+            with self.subTest(ext=ext):
+                patch = self.dir / ("edit." + ext)
+                self.cli("--create", self.source, self.modified, patch, success=False)
+                self.assertFalse(patch.exists())
 
     def test_round_trips(self):
         for ext in ("ips", "bps", "ppf", "delta", "bsdiff"):
