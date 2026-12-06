@@ -45,7 +45,8 @@ class PatchTests(unittest.TestCase):
     def cli(self, *args, success=True):
         env = dict(os.environ, TMPDIR=str(self.dir) + "/")
         result = subprocess.run([CLI, *args], cwd=self.dir, env=env, capture_output=True, timeout=30)
-        self.assertEqual(result.returncode == 0, success, result)
+        # A crash exits with a negative signal number. Only a handled error counts as an expected failure.
+        self.assertEqual(result.returncode, 0 if success else 1, result)
         return result
 
     def test_lzma_compressed_xdelta(self):

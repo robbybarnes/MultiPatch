@@ -8,9 +8,11 @@ permissions:
 jobs:
   test:
     runs-on: macos-15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
         with:
           submodules: recursive
+      - run: xcodebuild -version
       - run: brew list --versions xz || brew install xz
       - run: scripts/build-and-test.sh
