@@ -480,6 +480,79 @@ class PatchTests(unittest.TestCase):
                 self.assertEqual(self.output.read_bytes(), b"Abc")
                 self.output.unlink()
 
+    def test_ups_and_bps_reject_hostile_streams(self):
+        def varint(value):
+            out = bytearray()
+            while True:
+                b = value & 0x7F
+                value >>= 7
+                if not value:
+                    out.append(b | 0x80)
+                    return bytes(out)
+                out.append(b)
+                value -= 1
+
+        def finalize(body, src=b"abc", dst=b"Abc"):
+            payload = body + crc(src) + crc(dst)
+            return payload + crc(payload)
+
+        self.source.write_bytes(b"abc")
+        cases = {
+            "ups unterminated varint": b"UPS1" + b"\x01" * 16 + bytes(12),
+            "ups huge outlen": finalize(b"UPS1" + varint(3) + varint(1 << 60)),
+            "ups unterminated xor": finalize(b"UPS1" + varint(3) + varint(3) + varint(0) + b"\x01\x02"),
+            # Flips steps through skipped bytes one at a time. These 400 bytes took over 30 seconds.
+            "ups chained skips past the file": finalize(b"UPS1" + varint(3) + varint(3) +
+                                                        (varint(1 << 30) + b"\x01\x00") * 80),
+            "ups skip past the file": finalize(b"UPS1" + varint(3) + varint(3) + varint(5000) + b"\x01\x00"),
+            # Six-byte sizes that only Flips' wrapping 32-bit shifts read as matching the input.
+            "ups sizes beyond the cap": finalize(b"UPS1" + bytes([0x77, 0, 0, 0, 0, 0x80]) +
+                                                 bytes([0x7F] * 5 + [0xFF]) + varint(0) + b"\x20\x00"),
+            "bps unterminated varint": finalize(b"BPS1" + b"\x01" * 16),
+            "bps huge outlen": finalize(b"BPS1" + varint(3) + varint(1 << 60) + varint(0)),
+            "bps metadata past end": finalize(b"BPS1" + varint(3) + varint(3) + varint(10000)),
+        }
+        for name, data in cases.items():
+            with self.subTest(name):
+                ext = "ups" if name.startswith("ups") else "bps"
+                patch = self.dir / f"hostile.{ext}"
+                patch.write_bytes(data)
+                self.output.write_bytes(b"keep")
+                self.cli("--apply", patch, self.source, self.output, success=False)
+                self.assertEqual(self.output.read_bytes(), b"keep")
+
+        # The limits above must not reject valid patches that end at, or grow past, the input.
+        valid = {
+            "last byte": (b"abc", b"abD", varint(3) + varint(3) + varint(2) + bytes([ord("c") ^ ord("D"), 0])),
+            "grows": (b"abc", b"abcXY", varint(3) + varint(5) + varint(3) + b"XY\x00"),
+            "shrinks": (b"abcde", b"aBc", varint(5) + varint(3) + varint(1) + bytes([ord("b") ^ ord("B"), 0])),
+        }
+        for name, (src, dst, body) in valid.items():
+            with self.subTest(name):
+                patch = self.dir / "valid.ups"
+                patch.write_bytes(finalize(b"UPS1" + body, src, dst))
+                self.source.write_bytes(src)
+                self.cli("--apply", patch, self.source, self.output)
+                self.assertEqual(self.output.read_bytes(), dst)
+
+    def test_bps_create_clean_stdout_and_no_implicit_xml_manifest(self):
+        sentinel = b"<manifest>DO_NOT_EMBED_ME</manifest>"
+        sibling_xml = self.modified.with_suffix(".xml")
+        sibling_xml.write_bytes(sentinel)
+        patch = self.dir / "clean.bps"
+        result = self.cli("--create", self.source, self.modified, patch)
+        self.assertEqual(result.stdout.strip(), b"Patch created!")
+        self.assertNotIn(b"Please wait", result.stdout)
+        self.assertNotIn(sentinel, patch.read_bytes())
+        self.cli("--apply", patch, self.source, self.output)
+        self.assertEqual(self.output.read_bytes(), self.modified.read_bytes())
+
+        # Identical inputs publish a valid patch with a warning.
+        same = self.dir / "identical.bps"
+        warn = self.cli("--create", self.source, self.source, same)
+        self.assertIn(b"Warning", warn.stderr)
+        self.assertTrue(same.read_bytes().startswith(b"BPS1"))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
