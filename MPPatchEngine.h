@@ -10,7 +10,7 @@ typedef NS_ENUM(NSInteger, PatchFormat) {
 + (PatchFormat)creationFormatForPath:(NSString *)path;
 + (NSArray<NSNumber *> *)creationFormats;
 + (NSString *)nameForFormat:(PatchFormat)format;
-+ (NSString *)extensionForFormat:(PatchFormat)format;
++ (NSArray<NSString *> *)extensionsForFormat:(PatchFormat)format;
 + (MPPatchResult *)applyPatch:(NSString *)patch toFile:(NSString *)source output:(NSString *)output
                ignoreChecksum:(BOOL)ignoreChecksum;
 + (MPPatchResult *)createPatch:(PatchFormat)format original:(NSString *)source

@@ -4,6 +4,7 @@
 //
 
 #import "MPCreationWindow.h"
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 @implementation MPCreationWindow
 
 -(void)close{
@@ -65,14 +66,19 @@
     for (NSNumber *number in [MPPatchEngine creationFormats]) {
         PatchFormat format = (PatchFormat)number.integerValue;
         NSString *title = [NSString stringWithFormat:@"%@ (*.%@)", [MPPatchEngine nameForFormat:format],
-                           [MPPatchEngine extensionForFormat:format]];
+                           [MPPatchEngine extensionsForFormat:format].firstObject];
         [ddFormats addItemWithTitle:title];
         ddFormats.lastItem.tag = format;
     }
+    if (currentFormat != UNKNOWNPAT) [ddFormats selectItemWithTag:currentFormat];
     ddFormats.target = self;
     ddFormats.action = @selector(outputFormatChanged:);
     [fbox setAccessoryView:vwFormatPicker];
-    [fbox setAllowedFileTypes:@[[MPPatchEngine extensionForFormat:(PatchFormat)ddFormats.selectedTag]]];
+    [self outputFormatChanged:ddFormats];
+    if (txtPatchFile.stringValue.length) {
+        fbox.directoryURL = [NSURL fileURLWithPath:txtPatchFile.stringValue.stringByDeletingLastPathComponent isDirectory:YES];
+        fbox.nameFieldStringValue = txtPatchFile.stringValue.lastPathComponent;
+    }
     [fbox beginSheetModalForWindow:self completionHandler:^(NSInteger result) {
         if (result == NSModalResponseOK) {
             currentFormat = (PatchFormat)ddFormats.selectedTag;
@@ -85,7 +91,12 @@
 }
 
 - (void)outputFormatChanged:(id)sender {
-    outputPanel.allowedFileTypes = @[[MPPatchEngine extensionForFormat:(PatchFormat)ddFormats.selectedTag]];
+    NSMutableArray<UTType *> *types = [NSMutableArray array];
+    for (NSString *extension in [MPPatchEngine extensionsForFormat:(PatchFormat)ddFormats.selectedTag]) {
+        UTType *type = [UTType typeWithFilenameExtension:extension];
+        if (type && ![types containsObject:type]) [types addObject:type];
+    }
+    outputPanel.allowedContentTypes = types;
 }
 
 - (IBAction)btnCreatePatch:(id)sender{
@@ -112,12 +123,10 @@
 			}
             else if(errMsg.IsWarning){
                 NSRunAlertPanel(@"Patch creation finished with warning.", errMsg.Message, @"Okay", nil, nil);
-                [errMsg release];
                 errMsg = nil;
             }
 			else{
 				NSRunAlertPanel(@"Patch creation failed.", errMsg.Message, @"Okay", nil, nil);
-				[errMsg release];
 				errMsg = nil;
 			}
 		}

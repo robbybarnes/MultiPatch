@@ -14,4 +14,10 @@
     retval.Message = message;
     return retval;
 }
+#if !__has_feature(objc_arc)
+- (void)dealloc {
+    [_Message release];
+    [super dealloc];
+}
+#endif
 @end

@@ -23,6 +23,7 @@
 - (IBAction)showPreferences:(id)sender {
     SUUpdater* sparkle = [SUUpdater sharedUpdater];
     _chkCheckForUpdates.state = sparkle.automaticallyChecksForUpdates ? NSOnState : NSOffState;
+    _chkIgnoreChecksum.state = MPSettings.IgnoreChecksum ? NSOnState : NSOffState;
     [_wndPreferences makeKeyAndOrderFront:self];
 }
 

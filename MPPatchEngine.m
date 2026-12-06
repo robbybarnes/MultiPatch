@@ -1,4 +1,7 @@
 #import "MPPatchEngine.h"
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #import "IPSAdapter.h"
 #import "BPSAdapter.h"
 #import "PPFAdapter.h"
@@ -12,19 +15,20 @@ typedef struct {
     NSString *name;
     NSString *extensions;
     const char *signature;
+    size_t signatureLength;
     BOOL canCreate;
 } MPFormatInfo;
 
 // The first matching encoder is the default for a CLI output extension.
 static const MPFormatInfo formats[] = {
-    { BPSDELTA, @"Delta BPS", @"bps", "BPS1", YES },
-    { BPSPAT, @"Linear BPS", @"bps", NULL, YES },
-    { IPSPAT, @"IPS", @"ips", "PATCH", YES },
-    { PPFPAT, @"PPF", @"ppf", "PPF", YES },
-    { XDELTAPAT, @"XDelta", @"delta xdelta dat", "\xD6\xC3\xC4", YES },
-    { BSDIFFPAT, @"BSDiff", @"bdf bsdiff", "BSDIFF40", YES },
-    { UPSPAT, @"UPS", @"ups", "UPS1", NO },
-    { RUPPAT, @"Ninja 2 (RUP)", @"rup", "NINJA2", NO },
+    { BPSDELTA, @"Delta BPS", @"bps", "BPS1", 4, YES },
+    { BPSPAT, @"Linear BPS", @"bps", NULL, 0, YES },
+    { IPSPAT, @"IPS", @"ips", "PATCH", 5, YES },
+    { PPFPAT, @"PPF", @"ppf", "PPF", 3, YES },
+    { XDELTAPAT, @"XDelta", @"delta xdelta dat", "\xD6\xC3\xC4\x00", 4, YES },
+    { BSDIFFPAT, @"BSDiff", @"bdf bsdiff", "BSDIFF40", 8, YES },
+    { UPSPAT, @"UPS", @"ups", "UPS1", 4, NO },
+    { RUPPAT, @"Ninja 2 (RUP)", @"rup", "NINJA2", 6, NO },
 };
 #define MPFormatCount (sizeof(formats) / sizeof(formats[0]))
 
@@ -37,16 +41,20 @@ static const MPFormatInfo *infoForFormat(PatchFormat format) {
 
 @implementation MPPatchEngine
 + (PatchFormat)detectPatchAtPath:(NSString *)path {
+    if (!path.length) return UNKNOWNPAT;
+    int fd = open(path.fileSystemRepresentation, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return UNKNOWNPAT;
     unsigned char header[8];
-    FILE *file = fopen(path.fileSystemRepresentation, "rb");
-    if (!file) return UNKNOWNPAT;
-    size_t count = fread(header, 1, sizeof(header), file);
-    fclose(file);
+    struct stat metadata;
+    ssize_t count = fstat(fd, &metadata) == 0 && S_ISREG(metadata.st_mode) ? read(fd, header, sizeof(header)) : -1;
+    close(fd);
+    if (count <= 0) return UNKNOWNPAT;
     for (NSUInteger i = 0; i < MPFormatCount; i++) {
-        const char *signature = formats[i].signature;
-        if (signature && count >= strlen(signature) && !memcmp(header, signature, strlen(signature))) {
-            return formats[i].format;
-        }
+        const MPFormatInfo *info = &formats[i];
+        if (!info->signature || (size_t)count < info->signatureLength ||
+            memcmp(header, info->signature, info->signatureLength)) continue;
+        if (info->format == PPFPAT && (count < 4 || header[3] < '1' || header[3] > '3')) continue;
+        return info->format;
     }
     return UNKNOWNPAT;
 }
@@ -74,9 +82,9 @@ static const MPFormatInfo *infoForFormat(PatchFormat format) {
     return info ? info->name : @"Unknown format";
 }
 
-+ (NSString *)extensionForFormat:(PatchFormat)format {
++ (NSArray<NSString *> *)extensionsForFormat:(PatchFormat)format {
     const MPFormatInfo *info = infoForFormat(format);
-    return info ? [[info->extensions componentsSeparatedByString:@" "] firstObject] : nil;
+    return info ? [info->extensions componentsSeparatedByString:@" "] : @[];
 }
 
 + (MPPatchResult *)applyPatch:(NSString *)patch toFile:(NSString *)source output:(NSString *)output

@@ -63,12 +63,10 @@ static mbFlipWindow* _flipper;
 			}
             else if(errMsg.IsWarning){
                 NSRunAlertPanel(@"Patching finished with warning", errMsg.Message, @"Okay", nil, nil);
-                [errMsg release];
                 errMsg = nil;
             }
             else{
 				NSRunAlertPanel(@"Patching failed", errMsg.Message, @"Okay", nil, nil);
-				[errMsg release];
 				errMsg = nil;
 			}
 		}
@@ -84,7 +82,7 @@ static mbFlipWindow* _flipper;
 -(void)setPatchFile:(NSURL*)patch{
     NSString* selfile = [patch path];
     [txtPatchPath setStringValue:selfile];
-    currentFormat = [MPPatchEngine detectPatchAtPath:selfile];
+    PatchFormat currentFormat = [MPPatchEngine detectPatchAtPath:selfile];
     [btnApply setEnabled:currentFormat != UNKNOWNPAT];
     // Both BPS encoders produce the same on-disk format.
     [lblPatchFormat setStringValue:currentFormat == BPSDELTA ? @"BPS" : [MPPatchEngine nameForFormat:currentFormat]];

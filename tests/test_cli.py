@@ -73,6 +73,33 @@ class PatchTests(unittest.TestCase):
                 self.assertEqual(self.output.read_bytes(), self.modified.read_bytes())
                 self.output.unlink()
 
+    def test_extensions_and_cli_usage(self):
+        for ext in ("xdelta", "DAT", "BDF", "BSDIFF", "IPS"):
+            patch = self.dir / ("alternate." + ext)
+            self.cli("--create", self.source, self.modified, patch)
+            disguised = patch.rename(self.dir / "different.bps")
+            self.cli("--apply", disguised, self.source, self.output)
+            self.assertEqual(self.output.read_bytes(), self.modified.read_bytes())
+            self.output.unlink()
+        self.cli("--create", self.source, self.modified, self.dir / "unknown.txt", success=False)
+        self.cli("--create", "--ignore-checksum", self.source, self.modified, self.output, success=False)
+
+    def test_xdelta_override_warning(self):
+        patch = self.dir / "checksummed.delta"
+        self.cli("--create", self.source, self.modified, patch)
+        self.source.write_bytes(bytes(self.source.stat().st_size))
+        self.cli("--apply", patch, self.source, self.output, success=False)
+        result = self.cli("--apply", "--ignore-checksum", patch, self.source, self.output)
+        self.assertIn(b"disabled", result.stderr)
+        self.assertEqual(self.output.stat().st_size, self.modified.stat().st_size)
+
+    def test_missing_output_directory(self):
+        patch = self.dir / "edit.delta"
+        self.cli("--create", self.source, self.modified, patch)
+        for args in (("--create", self.source, self.modified, self.dir / "missing/out.delta"),
+                     ("--apply", patch, self.source, self.dir / "missing/output.bin")):
+            self.assertEqual(self.cli(*args, success=False).returncode, 1)
+
     def test_unknown_format(self):
         patch = self.dir / "unrecognized.bps"
         patch.write_bytes(b"unrecognized file")
@@ -81,15 +108,15 @@ class PatchTests(unittest.TestCase):
 
     def test_bps_verification_and_explicit_override(self):
         patch = self.dir / "edit.bps"
-        self.cli("--create", self.source, self.modified, patch)
-        data = bytearray(self.source.read_bytes())
-        data[100] ^= 1
-        self.source.write_bytes(data)
+        # Known BPS instructions copy the first two source bytes and emit a literal C.
+        body = b"BPS1" + bytes([0x83, 0x83, 0x80, 0x84, 0x81]) + b"C" + crc(b"abc") + crc(b"abC")
+        patch.write_bytes(body + crc(body))
+        self.source.write_bytes(b"xbc")
         self.cli("--apply", patch, self.source, self.output, success=False)
         self.assertFalse(self.output.exists())
         result = self.cli("--apply", "--ignore-checksum", patch, self.source, self.output)
         self.assertIn(b"Warning", result.stderr)
-        self.assertTrue(self.output.is_file())
+        self.assertEqual(self.output.read_bytes(), b"xbC")
 
     def test_apply_only_formats(self):
         self.source.write_bytes(b"abc")
