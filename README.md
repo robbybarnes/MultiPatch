@@ -18,6 +18,8 @@ save dialog selects the encoder. The CLI chooses it by output extension.
 ```sh
 cmdMultiPatch --apply edit.bps original.bin patched.bin
 cmdMultiPatch --create original.bin modified.bin edit.bps
+cmdMultiPatch --create --format bps-linear original.bin modified.bin edit.patch
+cmdMultiPatch --detect edit.patch
 ```
 
 BPS and XDelta check the source when the patch provides a checksum.
@@ -53,6 +55,8 @@ executables link against the macOS SDK's liblzma.
 ```sh
 git submodule update --init --recursive
 scripts/build-and-test.sh
+scripts/install.sh          # builds, tests, ad-hoc signs, and installs ~/Applications/MultiPatch.app
+scripts/install.sh --with-cli  # also installs cmdMultiPatch to ~/.local/bin
 ```
 
 The script builds universal (Apple Silicon and Intel) unsigned Release products in `build/Build/Products/Release`
