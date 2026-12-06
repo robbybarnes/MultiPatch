@@ -14,7 +14,6 @@
 	IBOutlet id	barProgress;
 	IBOutlet id btnApply;
 	IBOutlet NSTextField *lblStatus;
-	NSString* romFormat;
 }
 
 - (IBAction)btnApply:(id)sender;

@@ -47,6 +47,7 @@
 		9ED6066F126D30DC004782CA /* bspatch.c in Sources */ = {isa = PBXBuildFile; fileRef = 9ED6066D126D30DC004782CA /* bspatch.c */; };
 		9ED60672126D370C004782CA /* BSdiffAdapter.m in Sources */ = {isa = PBXBuildFile; fileRef = 9ED60671126D370C004782CA /* BSdiffAdapter.m */; settings = {COMPILER_FLAGS = "-fobjc-arc"; }; };
 		9EDB5E2921ACE75A0028764B /* MPPatchResult.m in Sources */ = {isa = PBXBuildFile; fileRef = 9EDB5E2821ACE75A0028764B /* MPPatchResult.m */; settings = {COMPILER_FLAGS = "-fobjc-arc"; }; };
+		6FC721734030496BA6637A56 /* MPPatchPanel.m in Sources */ = {isa = PBXBuildFile; fileRef = 9393E60770F445D8864214E2 /* MPPatchPanel.m */; settings = {COMPILER_FLAGS = "-fobjc-arc"; }; };
 		43B3AFA6C9D942DFB92486EB /* MPPatchEngine.m in Sources */ = {isa = PBXBuildFile; fileRef = A81AD63054C44763AF48940A /* MPPatchEngine.m */; settings = {COMPILER_FLAGS = "-fobjc-arc"; }; };
 		9EEA30F111E041B8005B6996 /* xdelta3.c in Sources */ = {isa = PBXBuildFile; fileRef = 9EEA30EF11E041B8005B6996 /* xdelta3.c */; };
 		9EFA6CE611E153B500CBE19A /* XDeltaAdapter.m in Sources */ = {isa = PBXBuildFile; fileRef = 9EFA6CE511E153B500CBE19A /* XDeltaAdapter.m */; settings = {COMPILER_FLAGS = "-fobjc-arc"; }; };
@@ -218,8 +219,10 @@
 		9ED60670126D370C004782CA /* BSdiffAdapter.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = BSdiffAdapter.h; sourceTree = "<group>"; };
 		9ED60671126D370C004782CA /* BSdiffAdapter.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = BSdiffAdapter.m; sourceTree = "<group>"; };
 		9EDB5E2721ACE75A0028764B /* MPPatchResult.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MPPatchResult.h; sourceTree = "<group>"; };
+		43228225581B46C58F754EBC /* MPPatchPanel.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MPPatchPanel.h; sourceTree = "<group>"; };
 		8679C6629CC8473A9C3CDBA3 /* MPPatchEngine.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MPPatchEngine.h; sourceTree = "<group>"; };
 		9EDB5E2821ACE75A0028764B /* MPPatchResult.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MPPatchResult.m; sourceTree = "<group>"; };
+		9393E60770F445D8864214E2 /* MPPatchPanel.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MPPatchPanel.m; sourceTree = "<group>"; };
 		A81AD63054C44763AF48940A /* MPPatchEngine.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MPPatchEngine.m; sourceTree = "<group>"; };
 		9EEA30B411E03F75005B6996 /* MultiPatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MultiPatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		9EEA30EF11E041B8005B6996 /* xdelta3.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = xdelta3.c; sourceTree = "<group>"; };
@@ -308,8 +311,10 @@
 				9EBBF6C81EA06D2C00EF26A3 /* MPFileTextField.h */,
 				9EBBF6C91EA06D2C00EF26A3 /* MPFileTextField.m */,
 				9EDB5E2721ACE75A0028764B /* MPPatchResult.h */,
+				43228225581B46C58F754EBC /* MPPatchPanel.h */,
 				8679C6629CC8473A9C3CDBA3 /* MPPatchEngine.h */,
 				9EDB5E2821ACE75A0028764B /* MPPatchResult.m */,
+				9393E60770F445D8864214E2 /* MPPatchPanel.m */,
 				A81AD63054C44763AF48940A /* MPPatchEngine.m */,
 				9E2C4ADF21B3479300D74816 /* MultiPatchController.h */,
 				9E2C4AE021B3479300D74816 /* MultiPatchController.m */,
@@ -688,6 +693,7 @@
 				9ED60672126D370C004782CA /* BSdiffAdapter.m in Sources */,
 				9EBBF6CA1EA06D2C00EF26A3 /* MPFileTextField.m in Sources */,
 				9EDB5E2921ACE75A0028764B /* MPPatchResult.m in Sources */,
+				6FC721734030496BA6637A56 /* MPPatchPanel.m in Sources */,
 				43B3AFA6C9D942DFB92486EB /* MPPatchEngine.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
