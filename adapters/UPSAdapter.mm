@@ -9,8 +9,7 @@
 
 @implementation UPSAdapter
 +(MPPatchResult*)ApplyPatch:(NSString*)patch toFile:(NSString*)input andCreate:(NSString*)output{
-    MPFlipsValidationResult check = MPValidateUPSPatch([patch fileSystemRepresentation],
-                                                       [input fileSystemRepresentation]);
+    MPFlipsValidationResult check = MPValidateUPSPatch([patch fileSystemRepresentation]);
     if (check == MPFlipsUnreadable) {
         return [MPPatchResult newMessage:@"Failed to apply UPS patch: Couldn't read input patch." isWarning:NO];
     } else if (check == MPFlipsTooBig) {

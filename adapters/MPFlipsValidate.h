@@ -145,13 +145,7 @@ done:
     return status;
 }
 
-static inline MPFlipsValidationResult MPValidateUPSPatch(const char *patchPath, const char *inputPath) {
-    struct stat inputStat;
-    if (stat(inputPath, &inputStat) != 0 || !S_ISREG(inputStat.st_mode) || inputStat.st_size < 0) {
-        return MPFlipsUnreadable;
-    }
-    size_t inputLen = (size_t)inputStat.st_size;
-
+static inline MPFlipsValidationResult MPValidateUPSPatch(const char *patchPath) {
     uint8_t *buf = NULL;
     size_t len = 0;
     MPFlipsValidationResult status = MPFlipsValid;
@@ -168,18 +162,26 @@ static inline MPFlipsValidationResult MPValidateUPSPatch(const char *patchPath, 
             !mp_flips_decode_varint(ptr, end, outlen)) {
             goto done;
         }
-        size_t targetLen = (inlen == inputLen) ? outlen : inlen;
-        if ((inlen == inputLen || outlen == inputLen) && targetLen > MPFlipsMaxOutputBytes) {
+        // Cap both sizes whichever one names the input. Flips decodes these numbers with 32-bit
+        // shifts, so above this range its sizes stop matching the ones validated here.
+        if (inlen > MPFlipsMaxOutputBytes || outlen > MPFlipsMaxOutputBytes) {
             status = MPFlipsTooBig;
             goto done;
         }
+        // Flips steps through every skipped byte, even past the end of both files, so a few bytes
+        // of patch could keep it busy for hours. No valid patch moves beyond the larger file; allow
+        // one extra byte per patch byte for encoders that pad the final record.
+        size_t budget = (inlen > outlen ? inlen : outlen) + len;
         while (ptr < end) {
             size_t skip = 0;
             if (!mp_flips_decode_varint(ptr, end, skip)) goto done;
+            if (skip > budget) goto done;
+            budget -= skip;
             uint8_t byte = 0;
             do {
-                if (ptr >= end) goto done;
+                if (ptr >= end || budget == 0) goto done;
                 byte = *ptr++;
+                budget--;
             } while (byte != 0);
         }
         if (ptr != end) goto done;

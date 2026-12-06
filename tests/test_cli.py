@@ -501,6 +501,13 @@ class PatchTests(unittest.TestCase):
             "ups unterminated varint": b"UPS1" + b"\x01" * 16 + bytes(12),
             "ups huge outlen": finalize(b"UPS1" + varint(3) + varint(1 << 60)),
             "ups unterminated xor": finalize(b"UPS1" + varint(3) + varint(3) + varint(0) + b"\x01\x02"),
+            # Flips steps through skipped bytes one at a time. These 400 bytes took over 30 seconds.
+            "ups chained skips past the file": finalize(b"UPS1" + varint(3) + varint(3) +
+                                                        (varint(1 << 30) + b"\x01\x00") * 80),
+            "ups skip past the file": finalize(b"UPS1" + varint(3) + varint(3) + varint(5000) + b"\x01\x00"),
+            # Six-byte sizes that only Flips' wrapping 32-bit shifts read as matching the input.
+            "ups sizes beyond the cap": finalize(b"UPS1" + bytes([0x77, 0, 0, 0, 0, 0x80]) +
+                                                 bytes([0x7F] * 5 + [0xFF]) + varint(0) + b"\x20\x00"),
             "bps unterminated varint": finalize(b"BPS1" + b"\x01" * 16),
             "bps huge outlen": finalize(b"BPS1" + varint(3) + varint(1 << 60) + varint(0)),
             "bps metadata past end": finalize(b"BPS1" + varint(3) + varint(3) + varint(10000)),
@@ -513,6 +520,20 @@ class PatchTests(unittest.TestCase):
                 self.output.write_bytes(b"keep")
                 self.cli("--apply", patch, self.source, self.output, success=False)
                 self.assertEqual(self.output.read_bytes(), b"keep")
+
+        # The limits above must not reject valid patches that end at, or grow past, the input.
+        valid = {
+            "last byte": (b"abc", b"abD", varint(3) + varint(3) + varint(2) + bytes([ord("c") ^ ord("D"), 0])),
+            "grows": (b"abc", b"abcXY", varint(3) + varint(5) + varint(3) + b"XY\x00"),
+            "shrinks": (b"abcde", b"aBc", varint(5) + varint(3) + varint(1) + bytes([ord("b") ^ ord("B"), 0])),
+        }
+        for name, (src, dst, body) in valid.items():
+            with self.subTest(name):
+                patch = self.dir / "valid.ups"
+                patch.write_bytes(finalize(b"UPS1" + body, src, dst))
+                self.source.write_bytes(src)
+                self.cli("--apply", patch, self.source, self.output)
+                self.assertEqual(self.output.read_bytes(), dst)
 
     def test_bps_create_clean_stdout_and_no_implicit_xml_manifest(self):
         sentinel = b"<manifest>DO_NOT_EMBED_ME</manifest>"
