@@ -211,6 +211,24 @@ class PatchTests(unittest.TestCase):
         self.cli("--apply", patch, self.source, self.output)
         self.assertEqual(self.output.read_bytes(), b"")
 
+    def test_xdelta_large_window_and_diagnostics(self):
+        # Shifting 256 KiB of high-entropy data by 128 KiB exceeds the old 16 KiB window.
+        # With multi-megabyte windows, the patch copies the shifted payload instead of emitting literals.
+        payload = b"".join(hashlib.sha256(i.to_bytes(4, "little")).digest() for i in range(8192))  # 256 KiB
+        prefix = bytes([0xAA]) * (128 * 1024)
+        self.source.write_bytes(payload)
+        self.modified.write_bytes(prefix + payload)
+        patch = self.dir / "shifted.delta"
+        self.cli("--create", self.source, self.modified, patch)
+        self.assertLess(patch.stat().st_size, 32 * 1024)
+        self.cli("--apply", patch, self.source, self.output)
+        self.assertEqual(self.output.read_bytes(), prefix + payload)
+
+        # Mismatched source surfaces xdelta3's human-readable diagnostic detail.
+        self.source.write_bytes(bytes(len(payload)))
+        err = self.cli("--apply", patch, self.source, self.output, success=False)
+        self.assertIn(b"checksum", err.stderr.lower())
+
     def test_destination_types_and_permissions(self):
         for ext in ("ppf", "rup"):
             patch = self.dir / ("edit." + ext)
