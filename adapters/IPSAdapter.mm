@@ -10,7 +10,7 @@
 +(MPPatchResult*)ApplyPatch:(NSString*)patch toFile:(NSString*)input andCreate:(NSString*)output{
 	struct manifestinfo manifestinfo={false, false, NULL};
     errorinfo result = ApplyPatch([patch fileSystemRepresentation],
-               [input fileSystemRepresentation], NO, //<-- Do not verify input param
+               [input fileSystemRepresentation], NO, // Do not verify input param
                [output fileSystemRepresentation], &manifestinfo, NO);
     
     // Flips writes the output for every level below el_notthis, such as an IPS that changed nothing.
