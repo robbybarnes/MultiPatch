@@ -25,6 +25,12 @@
     return YES;
 }
 
+// Closing a main window while Settings is open leaves the app running with no way back to it.
+- (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)flag {
+    [self.wndApply showIfNoMainWindow];
+    return YES;
+}
+
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
     return MPPatchDeferTerminationUntilIdle() ? NSTerminateLater : NSTerminateNow;
 }

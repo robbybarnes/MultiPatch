@@ -126,14 +126,18 @@ NSRect RectFromViewToView(NSRect aRect, NSView *fromView, NSView *toView) {
     return animationGroup;
 }
 
+- (BOOL)isFlipping {
+    return mAnimationWindow != nil;
+}
+
 - (void) animationDidStop:(CAAnimation *)animation finished:(BOOL)flag {
-    if (flag) {
-        [mTargetWindow makeKeyAndOrderFront:nil];
-        [mAnimationWindow orderOut:nil];
-        
-        mTargetWindow = nil; //cleanup
-        mAnimationWindow = nil;
-    }
+    // Finish the same way if the animation was interrupted. Otherwise both windows stay hidden
+    // and every later flip is refused.
+    [mTargetWindow makeKeyAndOrderFront:nil];
+    [mAnimationWindow orderOut:nil];
+
+    mTargetWindow = nil; //cleanup
+    mAnimationWindow = nil;
 }
 
 //------------------------

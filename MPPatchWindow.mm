@@ -48,8 +48,17 @@ static mbFlipWindow* _flipper;
     [btnApply setEnabled:ready];
 }
 
+- (void)showIfNoMainWindow {
+    if (self.isVisible || wndCreator.isVisible || _flipper.isFlipping) return;
+    [self makeKeyAndOrderFront:nil];
+}
+
 - (void)openPatchURL:(NSURL *)patch {
-    if (self.attachedSheet || wndCreator.attachedSheet) return;
+    // A patch job or a window flip is in progress. Switching windows now would leave both showing.
+    if (self.attachedSheet || wndCreator.attachedSheet || _flipper.isFlipping) {
+        NSBeep();
+        return;
+    }
     if (wndCreator.isVisible) {
         [wndCreator orderOut:nil];
     }

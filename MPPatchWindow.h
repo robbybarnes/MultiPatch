@@ -23,6 +23,8 @@
 - (IBAction)btnSelectOutput:(id)sender;
 - (IBAction)btnCreatePatch:(id)sender;
 - (void)openPatchURL:(NSURL *)patch;
+// Shows the Apply window if neither it nor the Create window is on screen.
+- (void)showIfNoMainWindow;
 + (mbFlipWindow*)flipper;
 
 @end
