@@ -30,6 +30,7 @@ __FBSDID("$FreeBSD: src/usr.bin/bsdiff/bspatch/bspatch.c,v 1.1 2005/08/06 01:59:
 
 #include <bzlib.h>
 #include <stdlib.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <errno.h>
@@ -163,16 +164,17 @@ int bspatch_perform(char* oldfile, char* newfile, char* patchfile)
 	    (epfbz2 = BZ2_bzReadOpen(&bz2err, epf, 0, 0, NULL, 0)) == NULL)
 		goto done;
 
-	if ((fd = open(oldfile, O_RDONLY, 0)) < 0 || (oldsize = lseek(fd, 0, SEEK_END)) == -1 ||
+	if ((fd = open(oldfile, O_RDONLY, 0)) < 0 || (oldsize = lseek(fd, 0, SEEK_END)) < 0 ||
 	    lseek(fd, 0, SEEK_SET) != 0)
 		goto done;
-	if ((old = malloc(oldsize + 1)) == NULL) { result = 5; goto done; }
+	if (oldsize == INT64_MAX) { result = 5; goto done; }
+	if ((old = malloc((size_t)oldsize + 1)) == NULL) { result = 5; goto done; }
 	int loaded = read_exact(fd, old, oldsize);
 	int closed_old = close(fd);
 	fd = -1;
 	if (!loaded || closed_old == -1) goto done;
 	/* The header's size is untrusted. Report a failed allocation instead of exiting. */
-	if ((new = malloc(newsize + 1)) == NULL) { result = 5; goto done; }
+	if (newsize == INT64_MAX || (new = malloc((size_t)newsize + 1)) == NULL) { result = 5; goto done; }
 
 	result = 2;
 	oldpos = 0; newpos = 0;

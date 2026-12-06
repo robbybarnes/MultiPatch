@@ -15,6 +15,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdint.h>
 #include <string.h>
 #include <fcntl.h>
 #include <sys/types.h>
@@ -73,26 +74,24 @@ typedef	off_t			__off64_t;
 
 #endif /* __BIG_ENDIAN__ */
 
-//////////////////////////////////////////////////////////////////////
-// Used global variables.
-FILE *ppf, *bin;
-char binblock[1024], ppfblock[1024];
-unsigned char ppfmem[512];
 #define APPLY 1
 #define UNDO 2
+// Reject hostile offsets far beyond the target file (prevents TB-scale sparse-file DoS).
+#define PPF_MAX_GROWTH ((__off64_t)(64LL * 1024 * 1024))
 
 //////////////////////////////////////////////////////////////////////
 // Used prototypes.
-int	PPFVersion(FILE *ppf);
-int	OpenFiles(char* file1, char* file2);
-int	ShowFileId(FILE *ppf, int ppfver);
-int	ApplyPPF1Patch(FILE *ppf, FILE *bin);
-int	ApplyPPF2Patch(FILE *ppf, FILE *bin);
-int	ApplyPPF3Patch(FILE *ppf, FILE *bin, char mode);
+static int	PPFVersion(FILE *ppf);
+static int	OpenFiles(const char* file1, const char* file2, FILE **binOut, FILE **ppfOut);
+static int	ParseFileId(FILE *ppf, int ppfver, __off64_t patchSize, __off64_t *dizBytes);
+static int	ApplyPPF1Patch(FILE *ppf, FILE *bin);
+static int	ApplyPPF2Patch(FILE *ppf, FILE *bin);
+static int	ApplyPPF3Patch(FILE *ppf, FILE *bin, char mode);
 
 int applyPPF(const char* binFile, const char* patchFile){
+    FILE *bin = NULL, *ppf = NULL;
     int x;
-    if(OpenFiles(binFile, patchFile)) return(PPFERROR_FAILED_TO_OPEN);
+    if(OpenFiles(binFile, patchFile, &bin, &ppf)) return(PPFERROR_FAILED_TO_OPEN);
     x=PPFVersion(ppf);
     if(x){
         if(x==1){ x = ApplyPPF1Patch(ppf, bin); }
@@ -107,11 +106,11 @@ int applyPPF(const char* binFile, const char* patchFile){
     if (!x && ferror(bin)) x = PPFERROR_WRITE_FAILED;
     if (fclose(bin) && !x) x = PPFERROR_WRITE_FAILED;
     fclose(ppf);
-    bin = ppf = NULL;
     return(x);
 }
 
 int applyppf3_main(int argc, char **argv){
+    FILE *bin = NULL, *ppf = NULL;
     int x;
 #ifndef NO_PRINTF
     printf("ApplyPPF v3.0 by =Icarus/Paradox= %s\n", __DATE__);
@@ -132,7 +131,7 @@ int applyppf3_main(int argc, char **argv){
     }
     
     switch(*argv[1]){
-        case 'a'	:	if(OpenFiles(argv[2], argv[3])) return(0);
+        case 'a'	:	if(OpenFiles(argv[2], argv[3], &bin, &ppf)) return(0);
             x=PPFVersion(ppf);
             if(x){
                 if(x==1){ ApplyPPF1Patch(ppf, bin); break; }
@@ -140,7 +139,7 @@ int applyppf3_main(int argc, char **argv){
                 if(x==3){ ApplyPPF3Patch(ppf, bin, APPLY); break; }
             } else{ break; }
             break;
-        case 'u'	:	if(OpenFiles(argv[2], argv[3])) return(0);
+        case 'u'	:	if(OpenFiles(argv[2], argv[3], &bin, &ppf)) return(0);
             x=PPFVersion(ppf);
             if(x){
                 if(x!=3){
@@ -167,14 +166,17 @@ int applyppf3_main(int argc, char **argv){
 
 //////////////////////////////////////////////////////////////////////
 // Applies a PPF1.0 patch.
-int ApplyPPF1Patch(FILE *ppf, FILE *bin){
+static int ApplyPPF1Patch(FILE *ppf, FILE *bin){
     char desc[51];
-    int pos;
-    __off64_t count, seekpos;
+    unsigned char ppfmem[256];
+    uint32_t pos;
+    __off64_t count, seekpos, binSize;
     unsigned char anz;
         
-    fseeko64(ppf, 6,SEEK_SET);  /* Read Desc.line */
-    fread(&desc, 1, 50, ppf); desc[50]=0;
+    if(fseeko64(ppf, 0, SEEK_END) || (count=ftello64(ppf)) < 56) return PPFERROR_PATCH_CORRUPT;
+    if(fseeko64(bin, 0, SEEK_END) || (binSize=ftello64(bin)) < 0) return PPFERROR_FAILED_TO_OPEN;
+    if(fseeko64(ppf, 6, SEEK_SET) || fread(desc, 1, 50, ppf) != 50) return PPFERROR_PATCH_CORRUPT;
+    desc[50]=0;
 #ifndef NO_PRINTF
     printf("Patchfile is a PPF1.0 patch. Patch Information:\n");
     printf("Description : %s\n",desc);
@@ -182,8 +184,6 @@ int ApplyPPF1Patch(FILE *ppf, FILE *bin){
     
     printf("Patching... "); fflush(stdout);
 #endif
-    fseeko64(ppf, 0, SEEK_END);
-    count=ftello64(ppf);
     count-=56;
     seekpos=56;
 #ifndef NO_PRINTF
@@ -194,8 +194,8 @@ int ApplyPPF1Patch(FILE *ppf, FILE *bin){
     while(count>0){
         if(fseeko64(ppf, seekpos, SEEK_SET) || fread(&pos, 1, 4, ppf)!=4 || fread(&anz, 1, 1, ppf)!=1) return PPFERROR_PATCH_CORRUPT;
         Endian32_Swap (pos);			// <Hu Kares> little to big endian
-        if(pos<0 || count<5+anz || fread(&ppfmem, 1, anz, ppf)!=anz) return PPFERROR_PATCH_CORRUPT;
-        if(fseeko64(bin, pos, SEEK_SET) || fwrite(&ppfmem, 1, anz, bin)!=anz) return PPFERROR_WRITE_FAILED;
+        if((__off64_t)pos > binSize + PPF_MAX_GROWTH || count<5+anz || fread(ppfmem, 1, anz, ppf)!=anz) return PPFERROR_PATCH_CORRUPT;
+        if(fseeko64(bin, (__off64_t)pos, SEEK_SET) || fwrite(ppfmem, 1, anz, bin)!=anz) return PPFERROR_WRITE_FAILED;
         seekpos=seekpos+5+anz;
         count=count-5-anz;
     }
@@ -209,31 +209,31 @@ int ApplyPPF1Patch(FILE *ppf, FILE *bin){
 
 //////////////////////////////////////////////////////////////////////
 // Applies a PPF2.0 patch.
-int ApplyPPF2Patch(FILE *ppf, FILE *bin){
+static int ApplyPPF2Patch(FILE *ppf, FILE *bin){
     char desc[51], in;
-    unsigned int binlen, obinlen;
-    __off64_t count, seekpos;
-    int idlen, pos;
+    char binblock[1024], ppfblock[1024];
+    unsigned char ppfmem[256];
+    uint32_t obinlen, pos;
+    __off64_t binlen, patchSize, count, seekpos, dizBytes = 0;
     unsigned char anz;
     
-    fseeko64(ppf, 6,SEEK_SET);
-    fread(&desc, 1, 50, ppf); desc[50]=0;
+    if(fseeko64(ppf, 0, SEEK_END) || (patchSize=ftello64(ppf)) < 1084) return PPFERROR_PATCH_CORRUPT;
+    if(fseeko64(ppf, 6, SEEK_SET) || fread(desc, 1, 50, ppf) != 50) return PPFERROR_PATCH_CORRUPT;
+    desc[50]=0;
 #ifndef NO_PRINTF
     printf("Patchfile is a PPF2.0 patch. Patch Information:\n");
     printf("Description : %s\n",desc);
     printf("File_id.diz : ");
 #endif
-    idlen=ShowFileId(ppf, 2);
+    if(ParseFileId(ppf, 2, patchSize, &dizBytes)) return PPFERROR_PATCH_CORRUPT;
 #ifndef NO_PRINTF
-    if(!idlen) printf("not available\n");
+    if(!dizBytes) printf("not available\n");
 #endif
     
-    fseeko64(ppf, 56, SEEK_SET);
-    fread(&obinlen, 1, 4, ppf);
+    if(fseeko64(ppf, 56, SEEK_SET) || fread(&obinlen, 1, 4, ppf) != 4) return PPFERROR_PATCH_CORRUPT;
     Endian32_Swap (obinlen);		// <Hu Kares> little to big endian
-    fseeko64(bin, 0, SEEK_END);
-    binlen=ftell(bin);
-    if(obinlen!=binlen){
+    if(fseeko64(bin, 0, SEEK_END) || (binlen=ftello64(bin)) < 0) return PPFERROR_FAILED_TO_OPEN;
+    if((__off64_t)obinlen!=binlen){
 #ifndef NO_PRINTF
         printf("The size of the bin file isn't correct, continue ? (y/n): "); fflush(stdout);
         in=getc(stdin);
@@ -248,11 +248,8 @@ int ApplyPPF2Patch(FILE *ppf, FILE *bin){
         }
     }
     
-    fflush(stdin);
-    fseeko64(ppf, 60, SEEK_SET);
-    fread(&ppfblock, 1, 1024, ppf);
-    fseeko64(bin, 0x9320, SEEK_SET);
-    fread(&binblock, 1, 1024, bin);
+    if(fseeko64(ppf, 60, SEEK_SET) || fread(ppfblock, 1, 1024, ppf) != 1024) return PPFERROR_PATCH_CORRUPT;
+    if(fseeko64(bin, 0x9320, SEEK_SET) || fread(binblock, 1, 1024, bin) != 1024) return PPFERROR_PATCH_VALIDATION_FAILED;
     in=memcmp(ppfblock, binblock, 1024);
     if(in!=0){
 #ifndef NO_PRINTF
@@ -260,7 +257,7 @@ int ApplyPPF2Patch(FILE *ppf, FILE *bin){
         
 #if defined(__APPLE__) || defined (MACOSX)
         
-        if(obinlen!=binlen) {		// <Hu Kares> required, since fflush doesn't flush '\n'!
+        if((__off64_t)obinlen!=binlen) {		// <Hu Kares> required, since fflush doesn't flush '\n'!
             in=getc(stdin);
         }
         
@@ -281,18 +278,16 @@ int ApplyPPF2Patch(FILE *ppf, FILE *bin){
 #ifndef NO_PRINTF
     printf("Patching... "); fflush(stdout);
 #endif
-    fseeko64(ppf, 0, SEEK_END);
-    count=ftello64(ppf);
     seekpos=1084;
-    count-=1084;
-    if(idlen) count-=idlen+38;
+    count=patchSize - 1084 - dizBytes;
+    if(count < 0) return PPFERROR_PATCH_CORRUPT;
     
     // A truncated or inconsistent patch must fail instead of looping or applying part of itself.
     while(count>0){
         if(fseeko64(ppf, seekpos, SEEK_SET) || fread(&pos, 1, 4, ppf)!=4 || fread(&anz, 1, 1, ppf)!=1) return PPFERROR_PATCH_CORRUPT;
         Endian32_Swap (pos);			// <Hu Kares> little to big endian
-        if(pos<0 || count<5+anz || fread(&ppfmem, 1, anz, ppf)!=anz) return PPFERROR_PATCH_CORRUPT;
-        if(fseeko64(bin, pos, SEEK_SET) || fwrite(&ppfmem, 1, anz, bin)!=anz) return PPFERROR_WRITE_FAILED;
+        if((__off64_t)pos > binlen + PPF_MAX_GROWTH || count<5+anz || fread(ppfmem, 1, anz, ppf)!=anz) return PPFERROR_PATCH_CORRUPT;
+        if(fseeko64(bin, (__off64_t)pos, SEEK_SET) || fwrite(ppfmem, 1, anz, bin)!=anz) return PPFERROR_WRITE_FAILED;
         seekpos=seekpos+5+anz;
         count=count-5-anz;
     }
@@ -305,34 +300,32 @@ int ApplyPPF2Patch(FILE *ppf, FILE *bin){
 }
 //////////////////////////////////////////////////////////////////////
 // Applies a PPF3.0 patch.
-int ApplyPPF3Patch(FILE *ppf, FILE *bin, char mode){
+static int ApplyPPF3Patch(FILE *ppf, FILE *bin, char mode){
     char desc[51], imagetype=0, in;
+    char binblock[1024], ppfblock[1024];
+    unsigned char ppfmem[256];
     unsigned char	undo=0, blockcheck=0;
-    int idlen;
-    __off64_t offset, count;			// <Hu Kares> count has to be 64 bit!
+    __off64_t offset, count, patchSize, binSize, dizBytes = 0;			// <Hu Kares> count has to be 64 bit!
     unsigned int seekpos;
     unsigned char anz=0;
     
-    
-    fseeko64(ppf, 6,SEEK_SET);  /* Read Desc.line */
-    fread(&desc, 1, 50, ppf); desc[50]=0;
+    if(fseeko64(ppf, 0, SEEK_END) || (patchSize=ftello64(ppf)) < 60) return PPFERROR_PATCH_CORRUPT;
+    if(fseeko64(bin, 0, SEEK_END) || (binSize=ftello64(bin)) < 0) return PPFERROR_FAILED_TO_OPEN;
+    if(fseeko64(ppf, 6, SEEK_SET) || fread(desc, 1, 50, ppf) != 50) return PPFERROR_PATCH_CORRUPT;
+    desc[50]=0;
 #ifndef NO_PRINTF
     printf("Patchfile is a PPF3.0 patch. Patch Information:\n");
     printf("Description : %s\n",desc);
     printf("File_id.diz : ");
 #endif
     
-    idlen=ShowFileId(ppf, 3);
+    if(ParseFileId(ppf, 3, patchSize, &dizBytes)) return PPFERROR_PATCH_CORRUPT;
 #ifndef NO_PRINTF
-    if(!idlen) printf("not available\n");
+    if(!dizBytes) printf("not available\n");
 #endif
     
-    fseeko64(ppf, 56, SEEK_SET);
-    fread(&imagetype, 1, 1, ppf);
-    fseeko64(ppf, 57, SEEK_SET);
-    fread(&blockcheck, 1, 1, ppf);
-    fseeko64(ppf, 58, SEEK_SET);
-    fread(&undo, 1, 1, ppf);
+    if(fseeko64(ppf, 56, SEEK_SET) || fread(&imagetype, 1, 1, ppf) != 1 ||
+       fread(&blockcheck, 1, 1, ppf) != 1 || fread(&undo, 1, 1, ppf) != 1) return PPFERROR_PATCH_CORRUPT;
     
     if(mode==UNDO){
         if(!undo){
@@ -343,17 +336,14 @@ int ApplyPPF3Patch(FILE *ppf, FILE *bin, char mode){
         }
     }
     
+    seekpos = blockcheck ? 1084 : 60;
+    count = patchSize - seekpos - dizBytes;
+    if(count < 0) return PPFERROR_PATCH_CORRUPT;
+
     if(blockcheck){
-        fflush(stdin);
-        fseeko64(ppf, 60, SEEK_SET);
-        fread(&ppfblock, 1, 1024, ppf);
-        
-        if(imagetype){
-            fseeko64(bin, 0x80A0, SEEK_SET);
-        } else {
-            fseeko64(bin, 0x9320, SEEK_SET);
-        }
-        fread(&binblock, 1, 1024, bin);
+        if(fseeko64(ppf, 60, SEEK_SET) || fread(ppfblock, 1, 1024, ppf) != 1024) return PPFERROR_PATCH_CORRUPT;
+        if(fseeko64(bin, imagetype ? 0x80A0 : 0x9320, SEEK_SET) ||
+           fread(binblock, 1, 1024, bin) != 1024) return PPFERROR_PATCH_VALIDATION_FAILED;
         in=memcmp(ppfblock, binblock, 1024);
         if(in!=0){
 #ifndef NO_PRINTF
@@ -371,40 +361,27 @@ int ApplyPPF3Patch(FILE *ppf, FILE *bin, char mode){
         }
     }
     
-    fseeko64(ppf, 0, SEEK_END);
-    count=ftello64(ppf);				// <Hu Kares> 64 bit!
-    fseeko64(ppf, 0, SEEK_SET);
-    
-    if(blockcheck){
-        seekpos=1084;
-        count-=1084;
-    } else {
-        seekpos=60;
-        count-=60;
-    }
-    
-    if(idlen) count-=(idlen+18+16+2);
-    
 #ifndef NO_PRINTF
     printf("Patching ... ");
 #endif
-    fseeko64(ppf, seekpos, SEEK_SET);
+    if(fseeko64(ppf, seekpos, SEEK_SET)) return PPFERROR_PATCH_CORRUPT;
     // A truncated or inconsistent patch must fail instead of looping or applying part of itself.
     while(count>0){
         __off64_t record;
         if(fread(&offset, 1, 8, ppf)!=8 || fread(&anz, 1, 1, ppf)!=1) return PPFERROR_PATCH_CORRUPT;
         Endian64_Swap(offset);			// <Hu Kares> little to big endian
         record=9+(__off64_t)anz*(undo ? 2 : 1);
-        if(offset<0 || count<record) return PPFERROR_PATCH_CORRUPT;
+        if(offset<0 || offset > INT64_MAX - anz || offset > binSize + PPF_MAX_GROWTH || count<record)
+            return PPFERROR_PATCH_CORRUPT;
 
         if(mode==APPLY){
-            if(fread(&ppfmem, 1, anz, ppf)!=anz || (undo && fseeko64(ppf, anz, SEEK_CUR))) return PPFERROR_PATCH_CORRUPT;
+            if(fread(ppfmem, 1, anz, ppf)!=anz || (undo && fseeko64(ppf, anz, SEEK_CUR))) return PPFERROR_PATCH_CORRUPT;
         }
         else if(mode==UNDO){
-            if(fseeko64(ppf, anz, SEEK_CUR) || fread(&ppfmem, 1, anz, ppf)!=anz) return PPFERROR_PATCH_CORRUPT;
+            if(fseeko64(ppf, anz, SEEK_CUR) || fread(ppfmem, 1, anz, ppf)!=anz) return PPFERROR_PATCH_CORRUPT;
         }
 
-        if(fseeko64(bin, offset, SEEK_SET) || fwrite(&ppfmem, 1, anz, bin)!=anz) return PPFERROR_WRITE_FAILED;
+        if(fseeko64(bin, offset, SEEK_SET) || fwrite(ppfmem, 1, anz, bin)!=anz) return PPFERROR_WRITE_FAILED;
         count-=record;
     }
     if(count!=0) return PPFERROR_PATCH_CORRUPT;
@@ -417,45 +394,42 @@ int ApplyPPF3Patch(FILE *ppf, FILE *bin, char mode){
 
 
 //////////////////////////////////////////////////////////////////////
-// Shows File_Id.diz of a PPF2.0 / PPF3.0 patch.
-// Input: 2 = PPF2.0
-// Input: 3 = PPF3.0
-// Return 0 = Error/no fileid.
-// Return>0 = Length of fileid.
-int ShowFileId(FILE *ppf, int ppfver){
+// Parses optional File_Id.diz trailer of a PPF2.0 / PPF3.0 patch.
+// Sets *dizBytes to the total trailer size (0 if absent). Returns -1 if malformed.
+static int ParseFileId(FILE *ppf, int ppfver, __off64_t patchSize, __off64_t *dizBytes){
     char buffer2[3073];
-    unsigned int idmagic;
-    int lenidx=0, idlen=0, orglen=0;
+    uint32_t idmagic = 0;
+    int lenidx = (ppfver == 2) ? 4 : 2;
+    *dizBytes = 0;
     
-    
-    if(ppfver==2){
-        lenidx=4;
-    } else {
-        lenidx=2;
-    }
-    
-    fseeko64(ppf,-(lenidx+4),SEEK_END);
-    fread(&idmagic, 1, 4, ppf);
+    if(patchSize < (__off64_t)(lenidx + 4)) return 0;
+    if(fseeko64(ppf, patchSize - (lenidx + 4), SEEK_SET) || fread(&idmagic, 1, 4, ppf) != 4) return -1;
     Endian32_Swap (idmagic);			// <Hu Kares> little to big endian
     if(idmagic!='ZID.'){
-        return(0);
-    } else {
-        fseeko64(ppf,-lenidx,SEEK_END);
-        fread(&idlen, 1, lenidx, ppf);
-        Endian32_Swap (idlen);			// <Hu Kares> little to big endian
-        orglen = idlen;
-        if (idlen > 3072) {			// <Hu Kares> to be secure: avoid segmentation fault!
-            idlen = 3072;
-        }
-        fseeko64(ppf,-(lenidx+16+idlen),SEEK_END);
-        fread(&buffer2, 1, idlen, ppf);
-        buffer2[idlen]=0;
-#ifndef NO_PRINTF
-        printf("available\n%s\n",buffer2);
-#endif
+        return 0;
     }
-    
-    return(orglen);
+    uint32_t idlen = 0;
+    if(fseeko64(ppf, patchSize - lenidx, SEEK_SET)) return -1;
+    if(ppfver == 2){
+        if(fread(&idlen, 1, 4, ppf) != 4) return -1;
+        Endian32_Swap (idlen);
+    } else {
+        uint16_t idlen16 = 0;
+        if(fread(&idlen16, 1, 2, ppf) != 2) return -1;
+        Endian16_Swap (idlen16);
+        idlen = idlen16;
+    }
+    // Trailer is "@BEGIN_FILE_ID.DIZ" (18) + body (idlen) + "@END_FILE_ID.DIZ" (16) + length (lenidx).
+    __off64_t total = (__off64_t)idlen + 34 + lenidx;
+    if(idlen > 3072 || total > patchSize) return -1;
+    if(fseeko64(ppf, patchSize - (lenidx + 16 + (__off64_t)idlen), SEEK_SET) ||
+       fread(buffer2, 1, idlen, ppf) != idlen) return -1;
+    buffer2[idlen] = 0;
+#ifndef NO_PRINTF
+    printf("available\n%s\n",buffer2);
+#endif
+    *dizBytes = total;
+    return 0;
 }
 
 //////////////////////////////////////////////////////////////////////
@@ -464,11 +438,10 @@ int ShowFileId(FILE *ppf, int ppfver){
 // Return: 1 - File is a PPF1.0
 // Return: 2 - File is a PPF2.0
 // Return: 3 - File is a PPF3.0
-int PPFVersion(FILE *ppf){
-    unsigned int magic;
+static int PPFVersion(FILE *ppf){
+    uint32_t magic = 0;
     
-    fseeko64(ppf,0,SEEK_SET);
-    fread(&magic, 1, 4, ppf);
+    if(fseeko64(ppf,0,SEEK_SET) || fread(&magic, 1, 4, ppf) != 4) return 0;
     Endian32_Swap (magic);				// <Hu Kares> little to big endian
     switch(magic){
         case '1FPP'		:	return(1);
@@ -487,9 +460,8 @@ int PPFVersion(FILE *ppf){
 // Open all needed files.
 // Return: 0 - Successful
 // Return: 1 - Failed.
-int OpenFiles(char* file1, char* file2){
-    
-    bin=fopen(file1, "rb+");
+static int OpenFiles(const char* file1, const char* file2, FILE **binOut, FILE **ppfOut){
+    FILE *bin = fopen(file1, "rb+");
     if(!bin){
 #ifndef NO_PRINTF
         printf("Error: cannot open file '%s' ",file1);
@@ -497,7 +469,7 @@ int OpenFiles(char* file1, char* file2){
         return(1);
     }
     
-    ppf=fopen(file2,  "rb");
+    FILE *ppf = fopen(file2, "rb");
     if(!ppf){
 #ifndef NO_PRINTF
         printf("Error: cannot open file '%s' ",file2);
@@ -506,5 +478,7 @@ int OpenFiles(char* file1, char* file2){
         return(1);
     }
     
+    *binOut = bin;
+    *ppfOut = ppf;
     return(0);
 }

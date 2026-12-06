@@ -80,13 +80,12 @@ typedef	off_t			__off64_t;
 #endif /* __BIG_ENDIAN__ */
 
 //////////////////////////////////////////////////////////////////////
-// Used global variables.
-extern FILE *ppf, *bin; //Also defined in applyPPF and since we have both, let's share.
-FILE *mod, *fileid;
+// Used file-local variables.
+static FILE *ppf, *bin, *mod, *fileid;
 
 
-void *a, *b;
-unsigned char *x, *y;
+static void *a, *b;
+static unsigned char *x, *y;
 typedef struct Arg
 {
 	int  undo;
@@ -100,21 +99,21 @@ typedef struct Arg
     const char *modname;
     const char *ppfname;
 }Argumentblock;
-Argumentblock Arg;
+static Argumentblock Arg;
 
 //////////////////////////////////////////////////////////////////////
 // Used prototypes.
-int		OpenFilesForCreate(void);
-void		CloseAllFiles(void);
-void		CheckSwitches(int argc, char **argv);
-int		PPFCreatePatch(void);
-int		PPFCreateHeader(void);
-int		PPFGetChanges(void);
-int		WriteChanges(int amount, __off64_t chunk);
-int		PPFAddFileId(void);
-int		CheckIfPPF3(void);
-void 		PPFShowPatchInfo(void);
-int		CheckIfFileId(void);
+static int		OpenFilesForCreate(void);
+static int		CloseAllFiles(void);
+static void		CheckSwitches(int argc, char **argv);
+static int		PPFCreatePatch(void);
+static int		PPFCreateHeader(void);
+static int		PPFGetChanges(void);
+static int		WriteChanges(int amount, __off64_t chunk);
+static int		PPFAddFileId(void);
+static int		CheckIfPPF3(void);
+static void 		PPFShowPatchInfo(void);
+static int		CheckIfFileId(void);
 //////////////////////////////////////////////////////////////////////
 int makePPF(const char* originalFile, const char* modifiedFile, const char* ppfPath){
 #ifndef NO_PRINTF
@@ -138,8 +137,8 @@ int makePPF(const char* originalFile, const char* modifiedFile, const char* ppfP
     int retval = OpenFilesForCreate();
     if(retval >= 0){
         retval = PPFCreatePatch();
-        if (ferror(bin) || ferror(mod) || ferror(ppf) || fflush(ppf)) retval = PPFERROR_FAILED_TO_CREATE;
-        CloseAllFiles();
+        if (!retval && (ferror(bin) || ferror(mod) || ferror(ppf) || fflush(ppf))) retval = PPFERROR_FAILED_TO_CREATE;
+        if (CloseAllFiles() && !retval) retval = PPFERROR_FAILED_TO_CREATE;
     }
 
 #ifndef NO_PRINTF
@@ -357,7 +356,7 @@ void PPFShowPatchInfo(void){
 // Check if a file_id.diz is available.
 // Return: 0 - No file_id.diz
 // Return: 1 - Yes.
-int CheckIfFileId(){
+static int CheckIfFileId(void){
 	unsigned int chkmagic;
 
 	fseeko64(ppf,-6,SEEK_END);
@@ -372,7 +371,7 @@ int CheckIfFileId(){
 // Check if a file is a PPF3.0 Patch.
 // Return: 0 - No PPF3.0
 // Return: 1 - PPF3.0
-int CheckIfPPF3(){
+static int CheckIfPPF3(void){
 	unsigned int chkmagic;
 
 	fseeko64(ppf,0,SEEK_SET);
@@ -483,16 +482,21 @@ int PPFGetChanges(void){
 #endif
 	do{
 		read=(int)fread(x, 1, eightmb, bin);
-		if(read!=0){
-			if(read==eightmb){
-				fread(y, 1, eightmb, mod);
-				changes=WriteChanges(eightmb, chunk);
-			} else {
-				fread(y, 1, read, mod);
-				changes=WriteChanges(read, chunk);
-			}			
+		if(ferror(bin)){
+			free(x); free(y); return PPFERROR_FAILED_TO_OPEN;
 		}
-		chunk+=eightmb;
+		if(read!=0){
+			if((int)fread(y, 1, (size_t)read, mod) != read){
+				free(x); free(y); return PPFERROR_FAILED_TO_OPEN;
+			}
+			changes=WriteChanges(read, chunk);
+			if(changes < 0){
+				free(x); free(y); return PPFERROR_FAILED_TO_CREATE;
+			}
+		} else {
+			changes=0;
+		}
+		chunk+=read;
 		found+=changes;
 
 		percent=(float)chunk/filesize;
@@ -513,8 +517,8 @@ int PPFGetChanges(void){
 //////////////////////////////////////////////////////////////////////
 // This function actually scans the 8 Mbit blocks and writes down the
 // patchdata.
-// Return: Found differences.
-int WriteChanges(int amount, __off64_t chunk){
+// Return: Found differences, or -1 on write error.
+static int WriteChanges(int amount, __off64_t chunk){
 	int found=0;
 	__off64_t i=0, offset;
 
@@ -523,15 +527,15 @@ int WriteChanges(int amount, __off64_t chunk){
 			unsigned char k=0;
 			offset=chunk+i;
                         Endian64_Swap (offset);			// <Hu Kares> big to little endian	
-			fwrite(&offset, 1, 8, ppf );
+			if(fwrite(&offset, 1, 8, ppf ) != 8) return -1;
 			do{		
 				k++; i++;
 			} while (i<amount&&x[i]!=y[i]&&k!=0xff);
-			fwrite(&k, 1, 1, ppf);
-			fwrite(&y[i-k], 1, k, ppf);
+			if(fwrite(&k, 1, 1, ppf) != 1) return -1;
+			if(fwrite(&y[i-k], 1, k, ppf) != k) return -1;
 			found++;
 			if(Arg.undo){
-				fwrite(&x[i-k], 1, k, ppf);	// Write undo data aswell
+				if(fwrite(&x[i-k], 1, k, ppf) != k) return -1;	// Write undo data aswell
 			}
 			if(k==0xff) i--;
 		}
@@ -652,12 +656,15 @@ int OpenFilesForCreate(void){
 
 //////////////////////////////////////////////////////////////////////
 // Closing all files which are currently opened.
-void CloseAllFiles(void){
-	if(ppf) fclose(ppf);
+// Returns non-zero if closing the output patch file fails.
+static int CloseAllFiles(void){
+	int err = 0;
+	if(ppf && fclose(ppf)) err = 1;
 	if(bin) fclose(bin);
 	if(mod) fclose(mod);
 	if(fileid) fclose(fileid);
     ppf = bin = mod = fileid = NULL;
+	return err;
 }
 
 
