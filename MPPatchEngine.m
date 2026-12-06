@@ -47,45 +47,76 @@ static BOOL sameFile(struct stat a, struct stat b) {
     return a.st_dev == b.st_dev && a.st_ino == b.st_ino;
 }
 
+static int publishNewFile(int stageFD, int parentFD, const char *name) {
+    if (renameatx_np(stageFD, "output", parentFD, name, RENAME_EXCL) == 0) return 0;
+    if (errno != ENOTSUP && errno != EOPNOTSUPP) return -1;
+    // linkat also publishes a complete file exclusively. Cleanup removes the staging link.
+    return linkat(stageFD, "output", parentFD, name, 0);
+}
+
 static MPPatchResult *writeOutput(NSString *first, NSString *second, NSString *destination,
                                   MPPatchResult *(^operation)(NSString *)) {
     struct stat inputA, inputB, existing;
-    if (!first.length || !second.length || !destination.length ||
+    if (!first.length || !second.length || !destination.length || [destination hasSuffix:@"/"] ||
         stat(first.fileSystemRepresentation, &inputA) || !S_ISREG(inputA.st_mode) ||
         stat(second.fileSystemRepresentation, &inputB) || !S_ISREG(inputB.st_mode) ||
         access(first.fileSystemRepresentation, R_OK) || access(second.fileSystemRepresentation, R_OK)) {
-        return fileError(@"Choose two readable input files and an output location.");
-    }
-    const char *dest = destination.fileSystemRepresentation;
-    BOOL replacing = lstat(dest, &existing) == 0;
-    if (replacing) {
-        if (!S_ISREG(existing.st_mode) || sameFile(existing, inputA) || sameFile(existing, inputB)) {
-            return fileError(@"Choose an output file distinct from both inputs. The output cannot be a link or directory.");
-        }
-        if (access(dest, W_OK)) return fileError(@"The existing output file is read-only.");
-    } else if (errno != ENOENT) {
-        return fileError(@"Cannot access the selected destination.");
+        return fileError(@"Choose two readable input files and an output filename.");
     }
 
     NSString *parent = destination.stringByDeletingLastPathComponent;
     if (!parent.length) parent = @".";
-    NSString *folder = [parent stringByAppendingPathComponent:
-                        [@".multipatch-" stringByAppendingString:NSUUID.UUID.UUIDString]];
-    // A private directory on the destination volume also isolates codec scratch files.
-    if (mkdir(folder.fileSystemRepresentation, 0700)) return fileError(@"Cannot create a temporary output folder.");
-    NSString *staged = [folder stringByAppendingPathComponent:@"output"];
-    MPPatchResult *result = operation(staged);
-    if (!result || result.IsWarning) {
-        struct stat current;
-        BOOL exists = lstat(dest, &current) == 0;
-        BOOL changed = replacing ? !exists || !sameFile(current, existing) : exists || errno != ENOENT;
-        if (changed || (replacing && chmod(staged.fileSystemRepresentation, existing.st_mode & 0777)) ||
-            renamex_np(staged.fileSystemRepresentation, dest, replacing ? 0 : RENAME_EXCL)) {
-            result = fileError(@"Could not publish the completed file. Check the destination and try again.");
+    int parentFD = open(parent.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (parentFD < 0) return fileError(@"Cannot open the destination folder.");
+    NSString *folder = [@".multipatch-" stringByAppendingString:NSUUID.UUID.UUIDString];
+    NSString *filename = destination.lastPathComponent;
+    const char *name = filename.fileSystemRepresentation;
+    int stageFD = -1;
+    BOOL createdStage = NO;
+    @try {
+        BOOL replacing = fstatat(parentFD, name, &existing, AT_SYMLINK_NOFOLLOW) == 0;
+        if (replacing) {
+            if (!S_ISREG(existing.st_mode) || sameFile(existing, inputA) || sameFile(existing, inputB)) {
+                return fileError(@"Choose an output file distinct from both inputs. The output cannot be a link or directory.");
+            }
+            if (faccessat(parentFD, name, W_OK, 0)) return fileError(@"The existing output file is read-only.");
+        } else if (errno != ENOENT) {
+            return fileError(@"Cannot access the selected destination.");
         }
+
+        if (mkdirat(parentFD, folder.fileSystemRepresentation, 0700)) return fileError(@"Cannot create a temporary output folder.");
+        createdStage = YES;
+        stageFD = openat(parentFD, folder.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        char stagePath[PATH_MAX];
+        if (stageFD < 0 || fcntl(stageFD, F_GETPATH, stagePath)) return fileError(@"Cannot open the temporary output folder.");
+        NSString *absoluteStage = [NSFileManager.defaultManager stringWithFileSystemRepresentation:stagePath length:strlen(stagePath)];
+        MPPatchResult *result = operation([absoluteStage stringByAppendingPathComponent:@"output"]);
+        if (result && !result.IsWarning) return result;
+
+        if (replacing) {
+            struct stat current;
+            if (fstatat(parentFD, name, &current, AT_SYMLINK_NOFOLLOW) || !sameFile(existing, current)) {
+                return fileError(@"The destination changed during patching. Choose the output again.");
+            }
+            if (fchmodat(stageFD, "output", existing.st_mode & 0777, 0) || renameat(stageFD, "output", parentFD, name)) {
+                return fileError(@"Could not replace the destination with the completed file.");
+            }
+        } else if (publishNewFile(stageFD, parentFD, name)) {
+            if (errno == ENOTSUP || errno == EOPNOTSUPP) {
+                return fileError(@"This volume cannot safely publish a new file. Save locally and copy the result to the volume.");
+            }
+            return fileError(@"Could not publish the completed file. Check the destination and try again.");
+        }
+        return result;
+    } @finally {
+        if (stageFD >= 0) {
+            unlinkat(stageFD, "output", 0);
+            unlinkat(stageFD, "ninja.src", 0);
+            close(stageFD);
+        }
+        if (createdStage) unlinkat(parentFD, folder.fileSystemRepresentation, AT_REMOVEDIR);
+        close(parentFD);
     }
-    [[NSFileManager defaultManager] removeItemAtPath:folder error:NULL];
-    return result;
 }
 
 @implementation MPPatchEngine

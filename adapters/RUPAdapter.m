@@ -8,13 +8,11 @@
 #import "RUPAdapter.h"
 #include "librup.h"
 
-#include <copyfile.h>
-#include <sys/stat.h>
+#import "MPCopyInput.h"
 
 @implementation RUPAdapter
 +(MPPatchResult*)ApplyPatch:(NSString*)patch toFile:(NSString*)input andCreate:(NSString*)output{
-    if (copyfile(input.fileSystemRepresentation, output.fileSystemRepresentation, NULL, COPYFILE_DATA) ||
-        chmod(output.fileSystemRepresentation, 0600)) {
+    if (!MPCopyInput(input, output)) {
         return [MPPatchResult newMessage:@"Could not copy the original into the temporary output." isWarning:NO];
     }
     NSString *scratch = [output.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"ninja.src"];

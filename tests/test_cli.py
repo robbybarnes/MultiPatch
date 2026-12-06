@@ -46,9 +46,9 @@ class PatchTests(unittest.TestCase):
         self.source.write_bytes(data)
         self.modified.write_bytes(data[:29000] + bytes(reversed(range(256))) + data[29256:])
 
-    def cli(self, *args, success=True):
+    def cli(self, *args, success=True, mask=-1):
         env = dict(os.environ, TMPDIR=str(self.dir) + "/")
-        result = subprocess.run([CLI, *args], cwd=self.dir, env=env, capture_output=True, timeout=30)
+        result = subprocess.run([CLI, *args], cwd=self.dir, env=env, capture_output=True, timeout=30, umask=mask)
         # A crash exits with a negative signal number. Only a handled error counts as an expected failure.
         self.assertEqual(result.returncode, 0 if success else 1, result)
         return result
@@ -153,6 +153,9 @@ class PatchTests(unittest.TestCase):
         self.assertEqual(list(self.dir.glob(".multipatch-*")), [])
 
     def test_rejects_input_aliases(self):
+        # Give both inputs a creatable extension so the create cases reach the identity guard.
+        self.source = self.source.rename(self.dir / "original.bps")
+        self.modified = self.modified.rename(self.dir / "modified.bps")
         patch = self.dir / "edit.bps"
         self.cli("--create", self.source, self.modified, patch)
         for operation, first, second in (("--apply", patch, self.source),
@@ -170,6 +173,102 @@ class PatchTests(unittest.TestCase):
                         self.assertEqual(original.read_bytes(), before)
                         if alias != original:
                             alias.unlink()
+
+    def test_xdelta_source_verification_and_empty_target(self):
+        patch = self.dir / "edit.delta"
+        self.cli("--create", self.source, self.modified, patch)
+        partial = self.dir / "unfinished-download.delta"
+        encoded = patch.read_bytes()
+        partial.write_bytes(encoded[:len(encoded) // 2])
+        self.output.write_bytes(b"previous")
+        self.cli("--apply", partial, self.source, self.output, success=False)
+        self.assertEqual(self.output.read_bytes(), b"previous")
+        self.source.write_bytes(bytes(len(self.source.read_bytes())))
+        self.output.write_bytes(b"previous")
+        self.cli("--apply", patch, self.source, self.output, success=False)
+        self.assertEqual(self.output.read_bytes(), b"previous")
+        warning = self.cli("--apply", "--ignore-checksum", patch, self.source, self.output)
+        self.assertIn(b"disabled", warning.stderr)
+        self.modified.write_bytes(b"")
+        self.cli("--create", self.source, self.modified, patch)
+        self.cli("--apply", patch, self.source, self.output)
+        self.assertEqual(self.output.read_bytes(), b"")
+
+    def test_destination_types_and_permissions(self):
+        for ext in ("ppf", "rup"):
+            patch = self.dir / ("edit." + ext)
+            if ext == "rup":
+                self.source.write_bytes(b"abc")
+                patch.write_bytes(apply_only_fixture(ext))
+            else:
+                self.cli("--create", self.source, self.modified, patch)
+            self.source.chmod(0o444)
+            try:
+                self.cli("--apply", patch, self.source, self.output, mask=0o027)
+                self.assertEqual(self.output.stat().st_mode & 0o777, 0o640)
+                self.output.chmod(0o600)
+                self.cli("--apply", patch, self.source, self.output)
+                self.assertEqual(self.output.stat().st_mode & 0o777, 0o600)
+                if os.geteuid() != 0:
+                    self.output.chmod(0o444)
+                    before = self.output.read_bytes()
+                    self.cli("--apply", patch, self.source, self.output, success=False)
+                    self.assertEqual(self.output.read_bytes(), before)
+            finally:
+                self.source.chmod(0o600)
+            self.output.unlink()
+        self.cli("--apply", patch, self.source, self.dir, success=False)
+        other = self.dir / "other"
+        self.output.symlink_to(other)
+        self.cli("--apply", patch, self.source, self.output, success=False)
+        self.assertTrue(self.output.is_symlink())
+        self.assertFalse(other.exists())
+        other.write_bytes(b"keep")
+        self.cli("--apply", patch, self.source, self.output, success=False)
+        self.assertEqual(other.read_bytes(), b"keep")
+        self.cli("--apply", patch, self.source, str(self.dir / "missing") + "/", success=False)
+
+    def test_rup_normalized_forward_and_reverse(self):
+        header = b"NES" + bytes(13)
+        self.source.write_bytes(header + b"abc")
+        data = bytearray(apply_only_fixture("rup"))
+        data[2050] = 1  # iNES cartridge, with a 16-byte header.
+        patch = self.dir / "normalized.rup"
+        patch.write_bytes(data)
+        self.cli("--apply", patch, self.source, self.output)
+        self.assertEqual(self.output.read_bytes(), header + b"Abc")
+        self.cli("--apply", patch, self.output, self.modified)
+        self.assertEqual(self.source.read_bytes(), self.modified.read_bytes())
+
+    def test_rup_size_change_and_unif_banks(self):
+        patch = self.dir / "size.rup"
+        data = apply_only_fixture("rup")
+        header = data[:2048]
+        self.source.write_bytes(b"abc")
+        properties = bytes([1, 0, 0, 1, 3, 1, 4])
+        hashes = hashlib.md5(b"abc").digest() + hashlib.md5(b"abcd").digest()
+        patch.write_bytes(header + properties + hashes + b"A" + bytes([1, 1, ord("d") ^ 255, 0]))
+        self.cli("--apply", patch, self.source, self.output)
+        self.assertEqual(self.output.read_bytes(), b"abcd")
+        self.cli("--apply", patch, self.output, self.modified)
+        self.assertEqual(self.modified.read_bytes(), b"abc")
+
+        prefix = b"UNIF".ljust(32, bytes(1)) + b"PRG0" + struct.pack("<I", 3)
+        self.source.write_bytes(prefix + b"abc")
+        normalized = bytearray(data)
+        normalized[2050] = 1
+        patch.write_bytes(normalized)
+        self.cli("--apply", patch, self.source, self.output)
+        self.assertEqual(self.output.read_bytes(), prefix + b"Abc")
+
+    def test_rup_directory_patch_is_rejected(self):
+        data = apply_only_fixture("rup")
+        patch = self.dir / "directory.rup"
+        patch.write_bytes(data[:2049] + bytes([3]) + b"rom" + data[2050:])
+        self.output.write_bytes(b"keep")
+        self.cli("--apply", patch, self.source, self.output, success=False)
+        self.assertEqual(self.output.read_bytes(), b"keep")
+        self.assertEqual(list(self.dir.glob(".multipatch-*")), [])
 
     def test_apply_only_formats(self):
         self.source.write_bytes(b"abc")
