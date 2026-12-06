@@ -2,14 +2,27 @@
 MultiPatch is an all-in-one file patching utility for macOS. 
 
 ## Supported formats
-Supported patch formats are automatically detected based on the file extension of the patch. Please ensure the patches you wish to use have the proper extension.  
-IPS: .ips  
-UPS: .ups  
-PPF: .ppf  
-XDelta: .delta; .dat  
-BSDiff: .bdf; .bsdiff  
-BPS: .bps  
-Ninja2: .rup  
+Apply recognizes the file header, even if the patch was renamed. The app's
+save dialog selects the encoder. The CLI chooses it by output extension.
+
+| Format | Create | Common extensions |
+| --- | --- | --- |
+| BPS | Delta or Linear in the app, Delta in the CLI | .bps |
+| IPS | Yes | .ips |
+| PPF | Yes | .ppf |
+| XDelta | Yes | .delta, .xdelta, .dat |
+| BSDiff | Yes | .bdf, .bsdiff |
+| UPS | Apply only | .ups |
+| Ninja 2 | Apply only | .rup |
+
+```sh
+cmdMultiPatch --apply edit.bps original.bin patched.bin
+cmdMultiPatch --create original.bin modified.bin edit.bps
+```
+
+BPS and XDelta check the source when the patch provides a checksum.
+To deliberately produce unverified output, use the app's session-only
+checksum preference or `--apply --ignore-checksum` in the CLI.
 
 ## License
 MultiPatch is built using open source code taken from various sources. The code for each patching algorithm used falls under different licenses, and any changes made will need to adhere to the specific license for that code. The MultiPatch application itself is released under the GPL in an effort to be compatible with the licenses of the patching libraries contained within. The licenses employed by each patching library used are listed below:

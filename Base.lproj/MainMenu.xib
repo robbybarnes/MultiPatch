@@ -1374,7 +1374,7 @@
                             <action selector="chkCheckForUpdates_Changed:" target="YZc-tI-itv" id="nZG-PY-Gho"/>
                         </connections>
                     </button>
-                    <box fixedFrame="YES" title="XDelta options" translatesAutoresizingMaskIntoConstraints="NO" id="6QY-ph-EOJ">
+                    <box fixedFrame="YES" title="BPS and XDelta options" translatesAutoresizingMaskIntoConstraints="NO" id="6QY-ph-EOJ">
                         <rect key="frame" x="17" y="26" width="396" height="103"/>
                         <autoresizingMask key="autoresizingMask" widthSizable="YES" flexibleMinY="YES"/>
                         <view key="contentView" id="bCl-u1-cUa">
@@ -1388,7 +1388,7 @@
                                         <font key="font" metaFont="system"/>
                                     </buttonCell>
                                     <connections>
-                                        <action selector="chkIgnoreXdelta_Changed:" target="YZc-tI-itv" id="7zV-23-D8f"/>
+                                        <action selector="chkIgnoreChecksum_Changed:" target="YZc-tI-itv" id="7zV-23-D8f"/>
                                     </connections>
                                 </button>
                                 <textField horizontalHuggingPriority="251" verticalHuggingPriority="750" horizontalCompressionResistancePriority="250" setsMaxLayoutWidthAtFirstLayout="YES" id="4Jy-QL-oZf">
@@ -1416,7 +1416,7 @@
         <customObject id="YZc-tI-itv" customClass="MultiPatchController">
             <connections>
                 <outlet property="chkCheckForUpdates" destination="Cvw-A1-7YH" id="Ml8-cy-VRC"/>
-                <outlet property="chkIgnoreXDelta" destination="hWV-L9-MJW" id="ZdY-wa-ive"/>
+                <outlet property="chkIgnoreChecksum" destination="hWV-L9-MJW" id="ZdY-wa-ive"/>
                 <outlet property="wndPreferences" destination="7EN-Ub-ktQ" id="lbi-ks-JTH"/>
             </connections>
         </customObject>

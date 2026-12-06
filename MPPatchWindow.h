@@ -2,9 +2,7 @@
 #include "mbFlipWindow.h"
 #include "MPFileTextField.h"
 
-typedef enum PatchTypes{
-	UNKNOWNPAT, UPSPAT, XDELTAPAT, IPSPAT, PPFPAT, BSDIFFPAT, BPSPAT, BPSDELTA, RUPPAT
-} PatchFormat;
+#import "MPPatchEngine.h"
 
 @interface MPPatchWindow : NSWindow{
     IBOutlet MPFileTextField *txtPatchPath;
@@ -24,7 +22,6 @@ typedef enum PatchTypes{
 - (IBAction)btnSelectPatch:(id)sender;
 - (IBAction)btnSelectOriginal:(id)sender;
 - (IBAction)btnSelectOutput:(id)sender;
-+ (PatchFormat)detectPatchFormat:(NSString*)patchPath;
 - (IBAction)btnCreatePatch:(id)sender;
 + (mbFlipWindow*)flipper;
 

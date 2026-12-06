@@ -1,12 +1,5 @@
 #import "MPPatchWindow.h"
-#import "XDeltaAdapter.h"
-#import "IPSAdapter.h"
-#import "PPFAdapter.h"
-#import "BSdiffAdapter.h"
-#import "BPSAdapter.h"
-#import "UPSAdapter.h"
-#import "RUPAdapter.h"
-#import "MPPatchResult.h"
+#import "MPSettings.h"
 
 @implementation MPPatchWindow
 static mbFlipWindow* _flipper;
@@ -60,7 +53,7 @@ static mbFlipWindow* _flipper;
             [NSApp beginSheet:pnlPatching modalForWindow:self modalDelegate:nil didEndSelector:nil contextInfo:nil]; //Make a sheet
 			[barProgress setUsesThreadedAnimation:YES]; //Make sure it animates.
 			[barProgress startAnimation:self];
-			MPPatchResult* errMsg = [self ApplyPatch:patchPath :romPath :outputPath];
+			MPPatchResult* errMsg = [MPPatchEngine applyPatch:patchPath toFile:romPath output:outputPath ignoreChecksum:MPSettings.IgnoreChecksum];
 			[barProgress stopAnimation:self];
 			[NSApp endSheet:pnlPatching]; //Tell the sheet we're done.
 			[pnlPatching orderOut:self]; //Lets hide the sheet.
@@ -91,34 +84,10 @@ static mbFlipWindow* _flipper;
 -(void)setPatchFile:(NSURL*)patch{
     NSString* selfile = [patch path];
     [txtPatchPath setStringValue:selfile];
-    currentFormat = [MPPatchWindow detectPatchFormat:selfile];
-    [btnApply setEnabled:currentFormat!=UNKNOWNPAT];
-    switch (currentFormat) {
-        case UPSPAT:
-            [lblPatchFormat setStringValue:@"UPS"];
-            break;
-        case XDELTAPAT:
-            [lblPatchFormat setStringValue:@"XDelta"];
-            break;
-        case IPSPAT:
-            [lblPatchFormat setStringValue:@"IPS"];
-            break;
-        case PPFPAT:
-            [lblPatchFormat setStringValue:@"PPF"];
-            break;
-        case BSDIFFPAT:
-            [lblPatchFormat setStringValue:@"BSDiff"];
-            break;
-        case BPSPAT:
-            [lblPatchFormat setStringValue:@"BPS"];
-            break;
-        case RUPPAT:
-            [lblPatchFormat setStringValue:@"Ninja (RUP)"];
-            break;
-        default:
-            [lblPatchFormat setStringValue:@"Not supported"];
-            break;
-    }
+    currentFormat = [MPPatchEngine detectPatchAtPath:selfile];
+    [btnApply setEnabled:currentFormat != UNKNOWNPAT];
+    // Both BPS encoders produce the same on-disk format.
+    [lblPatchFormat setStringValue:currentFormat == BPSDELTA ? @"BPS" : [MPPatchEngine nameForFormat:currentFormat]];
 }
 
 - (IBAction)btnSelectPatch:(id)sender{
@@ -160,60 +129,6 @@ static mbFlipWindow* _flipper;
             [txtOutputPath setStringValue:selfile];
         }
     }];
-}
-
-+ (PatchFormat)detectPatchFormat:(NSString*)patchPath{
-	//I'm just going to look at the file extensions for now.
-	//In the future, I might wish to actually look at the contents of the file.
-    NSString* lowerPath = [patchPath lowercaseString];
-	if([lowerPath hasSuffix:@".ups"]){
-		return UPSPAT;
-	}
-	else if([lowerPath hasSuffix:@".ips"]){
-		return IPSPAT;
-	}
-	else if([lowerPath hasSuffix:@".ppf"]){
-		return PPFPAT;
-	}
-	else if([lowerPath hasSuffix:@".dat"] || [lowerPath hasSuffix:@"delta"]){
-		return XDELTAPAT;
-	}
-    else if([lowerPath hasSuffix:@".bdf"] || [lowerPath hasSuffix:@".bsdiff"]){
-        return BSDIFFPAT;
-    }
-    else if([lowerPath hasSuffix:@".bps"]){
-        return BPSPAT;
-    }
-    else if([lowerPath hasSuffix:@".rup"]){
-        return RUPPAT;
-    }
-	return UNKNOWNPAT;
-}
-
-- (MPPatchResult*)ApplyPatch:(NSString*)patchPath :(NSString*)sourceFile :(NSString*)destFile{
-	MPPatchResult* retval = nil;
-	if(currentFormat == UPSPAT){
-		retval = [UPSAdapter ApplyPatch:patchPath toFile:sourceFile andCreate:destFile];
-	}
-	else if(currentFormat == IPSPAT){
-		retval = [IPSAdapter ApplyPatch:patchPath toFile:sourceFile andCreate:destFile];
-	}
-	else if(currentFormat == XDELTAPAT){
-		retval = [XDeltaAdapter ApplyPatch:patchPath toFile:sourceFile andCreate:destFile];
-	}
-	else if(currentFormat == PPFPAT){
-		retval = [PPFAdapter ApplyPatch:patchPath toFile:sourceFile andCreate:destFile];
-	}
-    else if(currentFormat == BSDIFFPAT){
-        retval = [BSdiffAdapter ApplyPatch:patchPath toFile:sourceFile andCreate:destFile];
-    }
-    else if(currentFormat == BPSPAT){
-        retval = [BPSAdapter ApplyPatch:patchPath toFile:sourceFile andCreate:destFile];
-    }
-    else if(currentFormat == RUPPAT){
-        retval = [RUPAdapter ApplyPatch:patchPath toFile:sourceFile andCreate:destFile];
-    }
-	return retval;
 }
 
 - (IBAction)btnCreatePatch:(id)sender {

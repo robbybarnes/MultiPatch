@@ -4,15 +4,14 @@
 //
 
 #import "XDeltaAdapter.h"
-#import "MPSettings.h"
 #include "xdelta3.h"
 
 @implementation XDeltaAdapter
-+(MPPatchResult*)ApplyPatch:(NSString*)patch toFile:(NSString*)input andCreate:(NSString*)output{
++(MPPatchResult*)ApplyPatch:(NSString*)patch toFile:(NSString*)input andCreate:(NSString*)output ignoreChecksum:(BOOL)ignoreChecksum{
 	FILE*  InFile = fopen([patch fileSystemRepresentation], "rb");
 	FILE*  SrcFile = fopen([input fileSystemRepresentation], "rb");
 	FILE* OutFile = fopen([output fileSystemRepresentation], "wb");
-	int r = code (0, InFile, SrcFile, OutFile, 0x1000);
+	int r = code (0, InFile, SrcFile, OutFile, 0x1000, ignoreChecksum);
 	
 	fclose(OutFile);
 	fclose(SrcFile);
@@ -24,7 +23,7 @@
         }
 		return [MPPatchResult newMessage:[NSString stringWithFormat:@"Decode error: %d",r] isWarning:NO];
 	}
-    if(MPSettings.IgnoreXDeltaChecksum){
+    if(ignoreChecksum){
         return [MPPatchResult newMessage:@"Patching was completed. Remember that you ignored the checksum so the output file might not work if the input was bad." isWarning:YES];
     }
 	
@@ -35,7 +34,7 @@
     FILE* oldFile = fopen([orig fileSystemRepresentation], "rb");
 	FILE* newFile = fopen([modify fileSystemRepresentation], "rb");
 	FILE* deltaFile = fopen([output fileSystemRepresentation], "wb");
-	int r = code (1, newFile, oldFile, deltaFile, 0x1000);
+	int r = code (1, newFile, oldFile, deltaFile, 0x1000, NO);
 	
 	fclose(deltaFile);
 	fclose(oldFile);
@@ -48,7 +47,7 @@
 	return nil;
 }
 
-int code (int encode, FILE* InFile, FILE* SrcFile, FILE* OutFile, int BufSize)
+int code (int encode, FILE* InFile, FILE* SrcFile, FILE* OutFile, int BufSize, BOOL ignoreChecksum)
 {
     int ret;
     size_t r;
@@ -64,7 +63,7 @@ int code (int encode, FILE* InFile, FILE* SrcFile, FILE* OutFile, int BufSize)
     memset (&stream, 0, sizeof (stream));
     memset (&source, 0, sizeof (source));
     
-    if(MPSettings.IgnoreXDeltaChecksum){
+    if(ignoreChecksum){
         //We still want to generate a checksum either way, but this disables checking it for the apply operation.
         xd3_init_config(&config, XD3_ADLER32 | XD3_ADLER32_NOVER);
     }

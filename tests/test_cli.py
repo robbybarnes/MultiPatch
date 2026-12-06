@@ -68,9 +68,28 @@ class PatchTests(unittest.TestCase):
             with self.subTest(ext=ext):
                 patch = self.dir / ("edit." + ext)
                 self.cli("--create", self.source, self.modified, patch)
-                self.cli("--apply", patch, self.source, self.output)
+                renamed = patch.rename(self.dir / "renamed.patch")
+                self.cli("--apply", renamed, self.source, self.output)
                 self.assertEqual(self.output.read_bytes(), self.modified.read_bytes())
                 self.output.unlink()
+
+    def test_unknown_format(self):
+        patch = self.dir / "unrecognized.bps"
+        patch.write_bytes(b"unrecognized file")
+        self.cli("--apply", patch, self.source, self.output, success=False)
+        self.assertFalse(self.output.exists())
+
+    def test_bps_verification_and_explicit_override(self):
+        patch = self.dir / "edit.bps"
+        self.cli("--create", self.source, self.modified, patch)
+        data = bytearray(self.source.read_bytes())
+        data[100] ^= 1
+        self.source.write_bytes(data)
+        self.cli("--apply", patch, self.source, self.output, success=False)
+        self.assertFalse(self.output.exists())
+        result = self.cli("--apply", "--ignore-checksum", patch, self.source, self.output)
+        self.assertIn(b"Warning", result.stderr)
+        self.assertTrue(self.output.is_file())
 
     def test_apply_only_formats(self):
         self.source.write_bytes(b"abc")
@@ -78,7 +97,8 @@ class PatchTests(unittest.TestCase):
             with self.subTest(ext=ext):
                 patch = self.dir / ("edit." + ext)
                 patch.write_bytes(apply_only_fixture(ext))
-                self.cli("--apply", patch, self.source, self.output)
+                renamed = patch.rename(self.dir / "renamed.patch")
+                self.cli("--apply", renamed, self.source, self.output)
                 self.assertEqual(self.output.read_bytes(), b"Abc")
                 self.output.unlink()
 

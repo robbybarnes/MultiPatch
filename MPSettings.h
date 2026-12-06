@@ -10,7 +10,7 @@
 NS_ASSUME_NONNULL_BEGIN
 
 @interface MPSettings : NSObject
-@property (class) BOOL IgnoreXDeltaChecksum;
+@property (class) BOOL IgnoreChecksum;
 
 @end
 

@@ -9,12 +9,12 @@
 
 @implementation MPSettings
 
-static BOOL _ignoreXDeltaChecksum;
-+(BOOL)IgnoreXDeltaChecksum{
-    return _ignoreXDeltaChecksum;
+static BOOL _ignoreChecksum;
++(BOOL)IgnoreChecksum{
+    return _ignoreChecksum;
 }
-+(void)setIgnoreXDeltaChecksum:(BOOL)value{
-    _ignoreXDeltaChecksum = value;
++(void)setIgnoreChecksum:(BOOL)value{
+    _ignoreChecksum = value;
 }
 
 @end
