@@ -46,6 +46,10 @@ class PatchTests(unittest.TestCase):
         self.source.write_bytes(data)
         self.modified.write_bytes(data[:29000] + bytes(reversed(range(256))) + data[29256:])
 
+    def tearDown(self):
+        # A failed or crashed operation must not leave its private staging folder behind.
+        self.assertEqual(list(self.dir.glob(".multipatch-*")), [])
+
     def cli(self, *args, success=True, mask=-1):
         env = dict(os.environ, TMPDIR=str(self.dir) + "/")
         result = subprocess.run([CLI, *args], cwd=self.dir, env=env, capture_output=True, timeout=30, umask=mask)
@@ -269,6 +273,35 @@ class PatchTests(unittest.TestCase):
         self.cli("--apply", patch, self.source, self.output, success=False)
         self.assertEqual(self.output.read_bytes(), b"keep")
         self.assertEqual(list(self.dir.glob(".multipatch-*")), [])
+
+    def test_rup_rejects_malformed_records(self):
+        header = apply_only_fixture("rup")[:2048]
+        hashes = hashlib.md5(b"abc").digest() + hashlib.md5(b"Abc").digest()
+        edit = b"\x02\x00\x01\x01\x20\x00"
+
+        def sizes(source, modified):
+            def number(value):
+                encoded = value.to_bytes(max(1, (value.bit_length() + 7) // 8), "little")
+                return bytes([len(encoded)]) + encoded
+            return b"\x01\x00\x00" + number(source) + number(modified)
+
+        self.source.write_bytes(b"abc")
+        cases = {
+            # Before sizes were checked, this built a sparse 1 TiB file and hashed all of it.
+            "huge modified size": header + sizes(3, 1 << 40) + hashes + edit,
+            "source size disagrees with the file": header + sizes(4, 3) + hashes + edit,
+            "edit beyond the file": header + sizes(3, 3) + hashes + b"\x02\x01\x09\x01\x01\x20\x00",
+            "truncated edit": header + sizes(3, 3) + hashes + edit[:3],
+            "missing end marker": header + sizes(3, 3) + hashes + edit[:-1],
+        }
+        for name, data in cases.items():
+            with self.subTest(name):
+                patch = self.dir / "malformed.rup"
+                patch.write_bytes(data)
+                self.output.write_bytes(b"keep")
+                result = self.cli("--apply", patch, self.source, self.output, success=False)
+                self.assertIn(b"damaged", result.stderr)
+                self.assertEqual(self.output.read_bytes(), b"keep")
 
     def test_apply_only_formats(self):
         self.source.write_bytes(b"abc")

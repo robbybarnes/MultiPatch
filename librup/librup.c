@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <unistd.h>
 #include <limits.h>
+#include <sys/stat.h>
 #include "md5.h"
 
 struct romPlusHeader{
@@ -56,14 +57,16 @@ static bool file_hash(FILE *file, unsigned char hash[16]) {
 static int xor_record(FILE *patch, FILE *file) {
     long offset, length;
     if (!read_number(patch, &offset) || !read_number(patch, &length)) return RUP_BAD_PATCH;
-    if (fseek(file, offset, SEEK_SET)) return RUP_UNREADABLE_FILE;
+    if (fseek(file, offset, SEEK_SET)) return RUP_BAD_PATCH;
     unsigned char diff[16384], original[sizeof(diff)];
     while (length > 0) {
         size_t n = length < (long)sizeof(diff) ? (size_t)length : sizeof(diff);
         if (fread(diff, 1, n, patch) != n) return RUP_BAD_PATCH;
-        if (fread(original, 1, n, file) != n || fseek(file, -(long)n, SEEK_CUR)) return RUP_UNREADABLE_FILE;
+        // The file was verified by MD5, so a short read means the edit lies beyond it.
+        if (fread(original, 1, n, file) != n) return ferror(file) ? RUP_IO_ERROR : RUP_BAD_PATCH;
+        if (fseek(file, -(long)n, SEEK_CUR)) return RUP_IO_ERROR;
         for (size_t i = 0; i < n; i++) original[i] ^= diff[i];
-        if (fwrite(original, 1, n, file) != n || fseek(file, 0, SEEK_CUR)) return RUP_UNREADABLE_FILE;
+        if (fwrite(original, 1, n, file) != n || fseek(file, 0, SEEK_CUR)) return RUP_IO_ERROR;
         length -= (long)n;
     }
     return 0;
@@ -85,10 +88,13 @@ static int apply_record(FILE *patch, const char *target, const char *scratch, in
     bool normalized = type < sizeof(readers) / sizeof(readers[0]) && readers[type];
     struct romPlusHeader rom = {0};
     FILE *file = NULL;
-    int result = RUP_UNREADABLE_FILE;
+    int result = RUP_IO_ERROR;
     if (normalized) {
         rom = readers[type]((char *)target);
-        if (!rom.romData || rom.romDataSize < 0) goto done;
+        if (!rom.romData || rom.romDataSize < 0) {
+            result = RUP_WRONG_TARGET;
+            goto done;
+        }
         file = fopen(scratch, "w+b");
         if (!file || fwrite(rom.romData, 1, rom.romDataSize, file) != (size_t)rom.romDataSize) goto done;
         free(rom.romData);
@@ -105,6 +111,14 @@ static int apply_record(FILE *patch, const char *target, const char *scratch, in
 
     long oldSize = reverse ? modifiedSize : sourceSize;
     long newSize = reverse ? sourceSize : modifiedSize;
+    // The MD5 proves the contents, not the header's sizes. Sizes that disagree with the file would
+    // let the patch place data or extend the output arbitrarily.
+    struct stat info;
+    if (fstat(fileno(file), &info)) goto done;
+    if (info.st_size != oldSize) {
+        result = RUP_BAD_PATCH;
+        goto done;
+    }
     for (;;) {
         *next = fgetc(patch);
         if (*next == 0 || *next == 1) break;
@@ -130,7 +144,13 @@ static int apply_record(FILE *patch, const char *target, const char *scratch, in
             goto done;
         }
     }
-    if (fflush(file) || ftruncate(fileno(file), newSize) || !file_hash(file, actual)) goto done;
+    // Overflow records supply every added byte, so only a shrinking edit truncates.
+    if (fflush(file) || (newSize < oldSize && ftruncate(fileno(file), newSize)) || fstat(fileno(file), &info)) goto done;
+    if (info.st_size != newSize) {
+        result = RUP_BAD_PATCH;
+        goto done;
+    }
+    if (!file_hash(file, actual)) goto done;
     if (memcmp(actual, reverse ? sourceHash : modifiedHash, sizeof(actual))) {
         result = RUP_BAD_PATCH;
         goto done;

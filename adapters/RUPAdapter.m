@@ -23,10 +23,14 @@
                 return [MPPatchResult newMessage:@"The patch provided is not in a supported format. Only Ninja 2 RUP patches can be applied." isWarning:NO];
             case RUP_UNREADABLE_FILE:
                 return [MPPatchResult newMessage:@"The patch provided was not readable." isWarning:NO];
+            case RUP_IO_ERROR:
+                return [MPPatchResult newMessage:@"Could not read or write the file being patched. Check the destination has free space and try again." isWarning:NO];
+            case RUP_WRONG_TARGET:
+                return [MPPatchResult newMessage:@"The file you tried to patch is not a valid ROM of the type this patch expects." isWarning:NO];
             case RUP_MD5_MISMATCH:
                 return [MPPatchResult newMessage:@"File mismatch. This means the file that you tried to patch is the wrong file or wrong version of that file. It is not possible to override this error, you must patch the correct file." isWarning:NO];
             case RUP_BAD_PATCH:
-                return [MPPatchResult newMessage:@"The patch you tried to apply contains an unrecognised command. The patch could be invalid, or this patcher didn't do something correctly." isWarning:NO];
+                return [MPPatchResult newMessage:@"The patch is damaged or invalid. It contains an unrecognised command or describes data that does not match the file." isWarning:NO];
             default:
                 return [MPPatchResult newMessage:@"Something went so wrong that I don't even know what the error message for it is." isWarning:NO];
         }

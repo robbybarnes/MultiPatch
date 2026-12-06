@@ -43,6 +43,27 @@ static MPPatchResult *fileError(NSString *message) {
     return [MPPatchResult newMessage:message isWarning:NO];
 }
 
+// Appends the system's reason, such as "No space left on device", to an I/O failure. Call it before
+// anything else can change errno.
+static MPPatchResult *systemError(NSString *message) {
+    return fileError([message stringByAppendingFormat:@" (%s)", strerror(errno)]);
+}
+
+// Writes the staged file to permanent storage before it replaces anything. This also surfaces
+// write errors that a filesystem reports only when data is flushed.
+static BOOL syncStagedOutput(int stageFD) {
+    int fd = openat(stageFD, "output", O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return NO;
+    // F_FULLFSYNC also flushes the drive's cache. Fall back to fsync only where it is unsupported,
+    // so a real write error is not masked by a second call.
+    BOOL synced = fcntl(fd, F_FULLFSYNC) == 0 ||
+                  ((errno == ENOTSUP || errno == ENOTTY || errno == EINVAL) && fsync(fd) == 0);
+    int savedErrno = errno;
+    BOOL closed = close(fd) == 0;
+    if (!synced) errno = savedErrno;
+    return synced && closed;
+}
+
 static BOOL sameFile(struct stat a, struct stat b) {
     return a.st_dev == b.st_dev && a.st_ino == b.st_ino;
 }
@@ -67,7 +88,7 @@ static MPPatchResult *writeOutput(NSString *first, NSString *second, NSString *d
     NSString *parent = destination.stringByDeletingLastPathComponent;
     if (!parent.length) parent = @".";
     int parentFD = open(parent.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (parentFD < 0) return fileError(@"Cannot open the destination folder.");
+    if (parentFD < 0) return systemError(@"Cannot open the destination folder.");
     NSString *folder = [@".multipatch-" stringByAppendingString:NSUUID.UUID.UUIDString];
     NSString *filename = destination.lastPathComponent;
     const char *name = filename.fileSystemRepresentation;
@@ -84,7 +105,9 @@ static MPPatchResult *writeOutput(NSString *first, NSString *second, NSString *d
             return fileError(@"Cannot access the selected destination.");
         }
 
-        if (mkdirat(parentFD, folder.fileSystemRepresentation, 0700)) return fileError(@"Cannot create a temporary output folder.");
+        if (mkdirat(parentFD, folder.fileSystemRepresentation, 0700)) {
+            return systemError(@"Cannot create a temporary output folder beside the destination.");
+        }
         createdStage = YES;
         stageFD = openat(parentFD, folder.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
         char stagePath[PATH_MAX];
@@ -92,6 +115,7 @@ static MPPatchResult *writeOutput(NSString *first, NSString *second, NSString *d
         NSString *absoluteStage = [NSFileManager.defaultManager stringWithFileSystemRepresentation:stagePath length:strlen(stagePath)];
         MPPatchResult *result = operation([absoluteStage stringByAppendingPathComponent:@"output"]);
         if (result && !result.IsWarning) return result;
+        if (!syncStagedOutput(stageFD)) return systemError(@"Could not write the completed file to disk.");
 
         if (replacing) {
             struct stat current;
@@ -99,13 +123,13 @@ static MPPatchResult *writeOutput(NSString *first, NSString *second, NSString *d
                 return fileError(@"The destination changed during patching. Choose the output again.");
             }
             if (fchmodat(stageFD, "output", existing.st_mode & 0777, 0) || renameat(stageFD, "output", parentFD, name)) {
-                return fileError(@"Could not replace the destination with the completed file.");
+                return systemError(@"Could not replace the destination with the completed file.");
             }
         } else if (publishNewFile(stageFD, parentFD, name)) {
             if (errno == ENOTSUP || errno == EOPNOTSUPP) {
                 return fileError(@"This volume cannot safely publish a new file. Save locally and copy the result to the volume.");
             }
-            return fileError(@"Could not publish the completed file. Check the destination and try again.");
+            return systemError(@"Could not publish the completed file.");
         }
         return result;
     } @finally {
