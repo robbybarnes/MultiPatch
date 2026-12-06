@@ -5,6 +5,8 @@
 
 #import "MPCreationWindow.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import "MPPatchPanel.h"
+
 @implementation MPCreationWindow
 
 -(void)close{
@@ -100,43 +102,14 @@
 }
 
 - (IBAction)btnCreatePatch:(id)sender{
-    NSFileManager *fileManager = [NSFileManager defaultManager];
-	NSString *origPath = [txtOrigFile stringValue];
-	NSString *modPath = [txtModFile stringValue];
-	NSString *patchPath = [txtPatchFile stringValue];
-	//NSRange lastSlash = [patchPath rangeOfString:@"/" options:NSBackwardsSearch];
-	
-	if([fileManager fileExistsAtPath:origPath] && [fileManager fileExistsAtPath:modPath]){
-		if([origPath length] > 0 && [modPath length] > 0 && [patchPath length] > 0){
-			[lblStatus setStringValue:@"Now creating patch..."];
-			[NSApp beginSheet:pnlPatching modalForWindow:self modalDelegate:nil didEndSelector:nil contextInfo:nil];
-            //Make a sheet
-            [barProgress setUsesThreadedAnimation:YES]; //Make sure it animates.
-			[barProgress startAnimation:self];
-			MPPatchResult* errMsg = [MPPatchEngine createPatch:currentFormat original:origPath modified:modPath output:patchPath];
-			[barProgress stopAnimation:self];
-			[NSApp endSheet:pnlPatching]; //Tell the sheet we're done.
-			[pnlPatching orderOut:self]; //Lets hide the sheet.
-			
-			if(errMsg == nil){
-				NSRunAlertPanel(@"Finished!",@"The patch was created sucessfully!",@"Okay",nil,nil);
-			}
-            else if(errMsg.IsWarning){
-                NSRunAlertPanel(@"Patch creation finished with warning.", errMsg.Message, @"Okay", nil, nil);
-                errMsg = nil;
-            }
-			else{
-				NSRunAlertPanel(@"Patch creation failed.", errMsg.Message, @"Okay", nil, nil);
-				errMsg = nil;
-			}
-		}
-		else{
-			NSRunAlertPanel(@"Not ready yet",@"All of the files above must be chosen before patching is possible.",@"Okay",nil,nil);
-		}
-	}
-	else{
-		NSRunAlertPanel(@"Input file(s) not found",@"The input files must be selected and should exist.",@"Okay",nil,nil);	
-	}
+    NSString *original = txtOrigFile.stringValue;
+    NSString *modified = txtModFile.stringValue;
+    NSString *output = txtPatchFile.stringValue;
+    PatchFormat format = currentFormat;
+    lblStatus.stringValue = @"Creating patch…";
+    [self runPatchWithPanel:pnlPatching progress:barProgress output:output successTitle:@"Patch created" work:^{
+        return [MPPatchEngine createPatch:format original:original modified:modified output:output];
+    }];
 }
 
 - (IBAction)btnApplyMode:(id)sender {

@@ -1,5 +1,6 @@
 #import "MPPatchWindow.h"
 #import "MPSettings.h"
+#import "MPPatchPanel.h"
 
 @implementation MPPatchWindow
 static mbFlipWindow* _flipper;
@@ -42,41 +43,14 @@ static mbFlipWindow* _flipper;
 }
 
 - (IBAction)btnApply:(id)sender {
-    NSFileManager *fileManager = [NSFileManager defaultManager];
-	NSString *romPath = [txtRomPath stringValue];
-	NSString *outputPath = [txtOutputPath stringValue];
-	NSString *patchPath = [txtPatchPath stringValue];
-	
-	if([fileManager fileExistsAtPath:patchPath]){
-		if([romPath length] > 0 && [outputPath length] > 0 && [patchPath length] > 0){
-			[lblStatus setStringValue:@"Now patching..."];
-            [NSApp beginSheet:pnlPatching modalForWindow:self modalDelegate:nil didEndSelector:nil contextInfo:nil]; //Make a sheet
-			[barProgress setUsesThreadedAnimation:YES]; //Make sure it animates.
-			[barProgress startAnimation:self];
-			MPPatchResult* errMsg = [MPPatchEngine applyPatch:patchPath toFile:romPath output:outputPath ignoreChecksum:MPSettings.IgnoreChecksum];
-			[barProgress stopAnimation:self];
-			[NSApp endSheet:pnlPatching]; //Tell the sheet we're done.
-			[pnlPatching orderOut:self]; //Lets hide the sheet.
-			
-			if(errMsg == nil){
-                NSRunAlertPanel(@"Finished!", @"The file was patched successfully.", @"Okay", nil, nil);
-			}
-            else if(errMsg.IsWarning){
-                NSRunAlertPanel(@"Patching finished with warning", errMsg.Message, @"Okay", nil, nil);
-                errMsg = nil;
-            }
-            else{
-				NSRunAlertPanel(@"Patching failed", errMsg.Message, @"Okay", nil, nil);
-				errMsg = nil;
-			}
-		}
-		else{
-			NSRunAlertPanel(@"Not ready yet",@"All of the files above must be chosen before patching is possible.",@"Okay",nil,nil);
-		}
-	}
-	else{
-		NSRunAlertPanel(@"Patch not found", @"The patch file selected does not exist anymore.\nWhy did you do that?", @"Okay", nil, nil);
-	}
+    NSString *patch = txtPatchPath.stringValue;
+    NSString *source = txtRomPath.stringValue;
+    NSString *output = txtOutputPath.stringValue;
+    BOOL ignore = MPSettings.IgnoreChecksum;
+    lblStatus.stringValue = @"Applying patch…";
+    [self runPatchWithPanel:pnlPatching progress:barProgress output:output successTitle:@"File patched" work:^{
+        return [MPPatchEngine applyPatch:patch toFile:source output:output ignoreChecksum:ignore];
+    }];
 }
 
 -(void)setPatchFile:(NSURL*)patch{
@@ -100,11 +74,7 @@ static mbFlipWindow* _flipper;
 -(void)setTargetFile:(NSURL*)target{
     NSString* selfile = [target path];
     [txtRomPath setStringValue:selfile];
-    if(romFormat != nil){
-        [romFormat release];
-    }
-    romFormat = [selfile pathExtension];
-    [romFormat retain];
+
 }
 
 - (IBAction)btnSelectOriginal:(id)sender {
@@ -118,9 +88,14 @@ static mbFlipWindow* _flipper;
 
 - (IBAction)btnSelectOutput:(id)sender{
 	NSSavePanel *fbox = [NSSavePanel savePanel];
-	if(romFormat != nil && [romFormat length]>0){
-		[fbox setAllowedFileTypes:[NSArray arrayWithObject:romFormat]];
-	}
+    NSString *source = txtRomPath.stringValue;
+    if (source.length) {
+        NSString *name = source.lastPathComponent;
+        NSString *suggestion = [name.stringByDeletingPathExtension stringByAppendingString:@" (patched)"];
+        if (name.pathExtension.length) suggestion = [suggestion stringByAppendingPathExtension:name.pathExtension];
+        fbox.nameFieldStringValue = suggestion;
+        fbox.directoryURL = [NSURL fileURLWithPath:source.stringByDeletingLastPathComponent isDirectory:YES];
+    }
     [fbox beginSheetModalForWindow:self completionHandler:^(NSInteger result) {
         if(result == NSOKButton){
             NSString* selfile = [[fbox URL] path];
