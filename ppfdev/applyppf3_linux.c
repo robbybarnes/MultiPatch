@@ -102,8 +102,10 @@ int applyPPF(const char* binFile, const char* patchFile){
     else{
         x = PPFERROR_VERSION_UNSUPPORTED;
     }
-    fclose(bin);
+    if (ferror(ppf) || ferror(bin)) x = PPFERROR_FAILED_TO_OPEN;
+    if (fclose(bin)) x = PPFERROR_FAILED_TO_OPEN;
     fclose(ppf);
+    bin = ppf = NULL;
     return(x);
 }
 

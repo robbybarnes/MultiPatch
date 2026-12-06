@@ -6,17 +6,13 @@
 #import "PPFAdapter.h"
 #include "ppf3.h"
 
+#import "MPCopyInput.h"
+
 @implementation PPFAdapter
 +(MPPatchResult*)ApplyPatch:(NSString*)patch toFile:(NSString*)input andCreate:(NSString*)output{
-    if(![input isEqualToString:output]){
-        NSFileManager* fileMan = [NSFileManager defaultManager];
-        NSError* error;
-        if(![fileMan copyItemAtPath:input toPath:output error:&error])
-        {
-            return [MPPatchResult newMessage:@"Unable to open original file or write to output file." isWarning:NO];
-        }
+    if (!MPCopyInput(input, output)) {
+        return [MPPatchResult newMessage:@"Could not copy the original into the temporary output." isWarning:NO];
     }
-    
     int result = applyPPF([output fileSystemRepresentation], [patch fileSystemRepresentation]);
     if(result != 0){
         switch(result){

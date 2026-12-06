@@ -9,6 +9,8 @@
 #include <stdbool.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include <limits.h>
+#include <sys/stat.h>
 #include "md5.h"
 
 struct romPlusHeader{
@@ -28,412 +30,172 @@ struct romPlusHeader sms_read(char* infile);
 struct romPlusHeader mega_read(char* infile);
 struct romPlusHeader pce_read(char* infile);
 struct romPlusHeader lynx_read(char* infile);
-bool md5Equals(unsigned char* m1, unsigned char* m2);
-void rebuild_unif(char* infile, unsigned char* data);
+static bool rebuild_unif(const char *infile, const unsigned char *data, size_t length);
 
-int rup2_apply (const char* rup_file, const char* targetPath){
-    char buffer[4096];
-    bool revert = false;
-    long ssize = 0, msize = 0;
-    char* overflow = NULL, *header = NULL, *name = NULL;
-    long overflowSize = 0, headerSize = 0;
-    unsigned char smd5[16], mmd5[16], targetMD5[16];
-    
-    FILE* rup = fopen(rup_file, "rb");
-    FILE* fo = NULL;
-    int r = fseek(rup, 0, SEEK_SET);
-    if(r){
-        if(rup){
-            fclose(rup);
-            rup = NULL;
-        }
-        return RUP_UNREADABLE_FILE;
-    }
-    fread(buffer, 1, 6, rup);
-    buffer[6] = 0;
-    if(strncmp(buffer, "NINJA2", 6) != 0){
-        fclose(rup);
-        return RUP_WRONG_FORMAT;
-    }
-    
-    //Skip over patch information block. Not needed to apply patch.
-    fseek(rup, 2048, SEEK_SET);
-    fread(buffer, 1, 1, rup);
-    
-    char controlCode = buffer[0];
-    while(controlCode != 0){
-        if(controlCode == 1){
-            if(fo != NULL){
-                // Append the original source data if reverting a shrunken modified file
-                if(overflow != NULL){
-                    if(ssize > msize && revert){
-                        fseek(fo, msize, SEEK_SET);
-                    }
-                    else{
-                        //PHP reference code had SEEK_SET && !revert, but SEEK_SET is 0 so that doesn't make sense.
-                        fseek(fo, ssize, SEEK_SET);
-                    }
-                    fwrite(overflow, 1, overflowSize, fo);
-                    free(overflow);
-                    overflow = NULL;
-                }
-                // Truncate the file if creating a shrunken modified file
-                if(ssize > msize && !revert){
-                    ftruncate(fileno(fo), msize);
-                }
-                else if(ssize < msize && revert){
-                    ftruncate(fileno(fo), ssize);
-                }
-                // Restore the header if necessary.
-                // The original PHP code was missing a check for UINF here, so I will inherit this bug.
-                if(header != NULL){
-                    fseek(fo, 0, SEEK_END);
-                    long tfsize = ftell(fo);
-                    fseek(fo, 0, SEEK_SET);
-                    char* tempFile = malloc(tfsize);
-                    fread(tempFile, 1, tfsize, fo);
-                    fseek(fo, 0, SEEK_SET);
-                    fwrite(header, 1, headerSize, fo);
-                    fwrite(tempFile, 1, tfsize, fo);
-                    free(tempFile);
-                    free(header);
-                    header = NULL;
-                }
-                fclose(fo);
-                fo = NULL;
-                // If ninja.src exists, we're working on a temp file. Overwrite the original.
-                if(access("ninja.src", F_OK) != -1){
-                    unsigned long pathLen = strlen(targetPath) + strlen(name) + 1;
-                    char* targetName = malloc(pathLen);
-                    strcpy(targetName, targetPath);
-                    targetName = strcat(targetName, name);
-                    remove(targetName);
-                    rename("ninja.src", targetName);
-                    free(targetName);
-                }
-                name = NULL;
-                revert = false;
-                ssize = 0;
-                msize = 0;
-            }
-            //Read file properties
-            fread(buffer, 1, 1, rup);
-            unsigned char temp = buffer[0];
-            if(temp > 0){
-                fread(buffer, 1, temp, rup);
-                name = malloc(temp+2);
-                name[0] = '/';
-                strncpy(name+1, buffer, temp);
-            }
-            else{
-                //Empty string
-                name = malloc(1);
-                name[0] = 0;
-            }
-            fread(buffer, 1, 1, rup);
-            int type = buffer[0];
-            fread(buffer, 1, 1, rup);
-            temp = buffer[0];
-            fread(buffer, 1, temp, rup);
-            ssize = punpack(buffer, temp);
-            fread(buffer, 1, 1, rup);
-            temp = buffer[0];
-            fread(buffer, 1, temp, rup);
-            msize = punpack(buffer, temp);
-            fread(smd5, 1, 16, rup);
-            fread(mmd5, 1, 16, rup);
-            //Patching target name
-            size_t currentFNlen = strlen(targetPath) + strlen(name) + 1;
-            char* currentFileName = malloc(currentFNlen);
-            strcpy(currentFileName, targetPath);
-            currentFileName = strcat(currentFileName, name);
-            
-            //Perform conversion if needed depending on file type
-            switch(type){
-                case 1: //NES
-                {
-                    struct romPlusHeader rph = nes_read(currentFileName);
-                    header = rph.headerData;
-                    headerSize = rph.headerDataSize;
-                    fo = fopen("ninja.src", "wb");
-                    fwrite(rph.romData, 1, rph.romDataSize, fo);
-                    fclose(fo);
-                    fo = NULL;
-                    free(rph.romData);
-                    break;
-                }
-                case 3: //SuperNES
-                {
-                    struct romPlusHeader rph = sfam_read(currentFileName);
-                    header = rph.headerData;
-                    headerSize = rph.headerDataSize;
-                    fo = fopen("ninja.src", "wb");
-                    fwrite(rph.romData, 1, rph.romDataSize, fo);
-                    fclose(fo);
-                    fo = NULL;
-                    free(rph.romData);
-                    break;
-                }
-                case 4: //N64
-                {
-                    struct romPlusHeader rph = n64_read(currentFileName);
-                    fo = fopen("ninja.src", "wb");
-                    fwrite(rph.romData, 1, rph.romDataSize, fo);
-                    fclose(fo);
-                    fo = NULL;
-                    free(rph.romData);
-                    break;
-                }
-                case 5: //Gameboy
-                {
-                    struct romPlusHeader rph = gb_read(currentFileName);
-                    fo = fopen("ninja.src", "wb");
-                    fwrite(rph.romData, 1, rph.romDataSize, fo);
-                    fclose(fo);
-                    fo = NULL;
-                    free(rph.romData);
-                    break;
-                }
-                case 6: //Sega Master System
-                {
-                    struct romPlusHeader rph = sms_read(currentFileName);
-                    fo = fopen("ninja.src", "wb");
-                    fwrite(rph.romData, 1, rph.romDataSize, fo);
-                    fclose(fo);
-                    fo = NULL;
-                    free(rph.romData);
-                    break;
-                }
-                case 7: //Sega Genesis / MegaDrive
-                {
-                    struct romPlusHeader rph = mega_read(currentFileName);
-                    fo = fopen("ninja.src", "wb");
-                    fwrite(rph.romData, 1, rph.romDataSize, fo);
-                    fclose(fo);
-                    fo = NULL;
-                    free(rph.romData);
-                    break;
-                }
-                case 8: //PC Engine / TurboGrafix 16
-                {
-                    struct romPlusHeader rph = pce_read(currentFileName);
-                    fo = fopen("ninja.src", "wb");
-                    fwrite(rph.romData, 1, rph.romDataSize, fo);
-                    fclose(fo);
-                    fo = NULL;
-                    free(rph.romData);
-                    break;
-                }
-                case 9: //Atari Lynx
-                {
-                    struct romPlusHeader rph = lynx_read(currentFileName);
-                    header = rph.headerData;
-                    headerSize = rph.headerDataSize;
-                    fo = fopen("ninja.src", "wb");
-                    fwrite(rph.romData, 1, rph.romDataSize, fo);
-                    fclose(fo);
-                    fo = NULL;
-                    free(rph.romData);
-                    break;
-                }
-            }
-            
-            MD5_CTX myMd5er;
-            MD5_Init(&myMd5er);
-            if(access("ninja.src", F_OK) != -1){
-                fo = fopen("ninja.src", "rb");
-                long amountRead = 0;
-                do{
-                    amountRead = fread(buffer, 1, 4096, fo);
-                    if(amountRead > 0){
-                        MD5_Update(&myMd5er, buffer, amountRead);
-                    }
-                } while(amountRead > 0);
-                fclose(fo);
-                fo = NULL;
-            }
-            else{
-                fo = fopen(currentFileName, "rb");
-                long amountRead = 0;
-                do{
-                    amountRead = fread(buffer, 1, 4096, fo);
-                    if(amountRead > 0){
-                        MD5_Update(&myMd5er, buffer, amountRead);
-                    }
-                } while(amountRead > 0);
-                fclose(fo);
-                fo = NULL;
-            }
-            MD5_Final(&targetMD5[0], &myMd5er);
-            if(md5Equals(&targetMD5[0], &smd5[0])){
-                revert = false;
-            }
-            else if(md5Equals(&targetMD5[0], &mmd5[0])){
-                revert = true;
-                //Reverting to pre-patched file.
-            }
-            else{
-                fclose(rup);
-                rup = NULL;
-                return RUP_MD5_MISMATCH; //Bad input file, can't patch
-            }
-            if(access("ninja.src", F_OK) != -1){
-                fo = fopen("ninja.src", "r+b");
-            }
-            else{
-                fo = fopen(currentFileName, "r+b");
-            }
-            if(currentFileName){
-                free(currentFileName);
-                currentFileName = NULL;
-            }
-        }
-        else if(controlCode == 'M' || controlCode == 'A'){
-            // Read the source overflow to a our file properties
-            // or... (Code in PHP version is identical for these two codes)
-            // Append end of modified file
-            unsigned char temp = fgetc(rup);
-            fread(buffer, 1, temp, rup);
-            overflowSize = punpack(buffer, temp);
-            overflow = malloc(overflowSize);
-            fread(overflow, 1, overflowSize, rup);
-            for(long i = 0; i < overflowSize; i++){
-                overflow[i] ^= 0xFF;
-            }
-        }
-        else if(controlCode == 2){
-            // Get the offset and seek it
-            unsigned char temp = fgetc(rup);
-            fread(buffer, 1, temp, rup);
-            unsigned long offset = punpack(buffer, temp);
-            fseek(fo, offset, SEEK_SET);
-            
-            // Get the patch length
-            temp = fgetc(rup);
-            fread(buffer, 1, temp, rup);
-            unsigned long patchlen = punpack(buffer, temp);
-            
-            // Get the patch
-            char* thisPatch = malloc(patchlen);
-            char* sourceBytes = malloc(patchlen);
-            fread(thisPatch, 1, patchlen, rup);
-            fread(sourceBytes, 1, patchlen, fo);
-            for(unsigned long i = 0; i<patchlen; i++){
-                thisPatch[i] = sourceBytes[i] ^ thisPatch[i];
-            }
-            // Insert the patched bytes
-            fseek(fo, offset, SEEK_SET);
-            fwrite(thisPatch, 1, patchlen, fo);
-            
-            free(thisPatch);
-            free(sourceBytes);
-        }
-        else{
-            if(fo){
-                fclose(fo);
-                fo = NULL;
-            }
-            if(rup){
-                fclose(rup);
-                rup = NULL;
-            }
-            return RUP_BAD_PATCH; //Bad control code
-        }
-        if(fread(buffer, 1, 1, rup) == 0){
-            controlCode = 0; //No bytes read, execute bail condition.
-        }
-        else{
-            controlCode = buffer[0];
-        }
-    }
-    //End of patch file, but it's not over yet!
-    
-    // Append the original source data if reverting a shrunken modified file
-    if(overflow){
-        if(ssize > msize && revert){
-            fseek(fo, msize, SEEK_SET);
-        }
-        else{
-            //PHP reference code had SEEK_SET && !revert, but SEEK_SET is 0 so that doesn't make sense.
-            fseek(fo, ssize, SEEK_SET);
-        }
-        fwrite(overflow, 1, overflowSize, fo);
-        free(overflow);
-        overflow = NULL;
-    }
-    // Truncate the file if creating a shrunken modified file
-    if(ssize > msize && !revert){
-        ftruncate(fileno(fo), msize);
-    }
-    else if(ssize < msize && revert){
-        ftruncate(fileno(fo), ssize);
-    }
-    // Restore the header if necessary
-    if(header && strncmp(header, "UNIF", 4) == 0){
-        //If we made it here, fo is most certainly ninja.src so I'm not going to check that
-        unsigned long pathLen = strlen(targetPath) + strlen(name) + 1;
-        char* targetName = malloc(pathLen);
-        strcpy(targetName, targetPath);
-        targetName = strcat(targetName, name);
-        
-        fseek(fo, 0, SEEK_END);
-        long tfsize = ftell(fo);
-        unsigned char* data = malloc(tfsize);
-        fseek(fo, 0, SEEK_SET);
-        fread(data, 1, tfsize, fo);
-        rebuild_unif(targetName, data);
-        free(data);
-        free(targetName);
-        free(header);
-        header = NULL;
-        fclose(fo);
-        fo = NULL;
-        remove("ninja.src"); //Rebuild_unif wrote into the original already.
-    }
-    else if(header){
-        fseek(fo, 0, SEEK_END);
-        long tfsize = ftell(fo);
-        fseek(fo, 0, SEEK_SET);
-        char* tempFile = malloc(tfsize);
-        fread(tempFile, 1, tfsize, fo);
-        fseek(fo, 0, SEEK_SET);
-        fwrite(header, 1, headerSize, fo);
-        fwrite(tempFile, 1, tfsize, fo);
-        free(tempFile);
-        free(header);
-        header = NULL;
-    }
-    if(fo){
-        fclose(fo);
-        fo = NULL;
-    }
-    if(access("ninja.src", F_OK) != -1){
-        unsigned long pathLen = strlen(targetPath) + strlen(name) + 1;
-        char* targetName = malloc(pathLen);
-        strcpy(targetName, targetPath);
-        targetName = strcat(targetName, name);
-        remove(targetName);
-        rename("ninja.src", targetName);
-        free(targetName);
-    }
-    if(rup){
-        fclose(rup);
-        rup = NULL;
-    }
-    if(name){
-        free(name);
-        name = NULL;
+static bool read_number(FILE *patch, long *value) {
+    int count = fgetc(patch);
+    unsigned char bytes[sizeof(long)];
+    if (count < 0 || count > sizeof(bytes) || fread(bytes, 1, count, patch) != (size_t)count) return false;
+    unsigned long result = 0;
+    for (int i = count; i > 0; --i) result = (result << 8) | bytes[i - 1];
+    if (result > LONG_MAX) return false;
+    *value = (long)result;
+    return true;
+}
+
+static bool file_hash(FILE *file, unsigned char hash[16]) {
+    if (fseek(file, 0, SEEK_SET)) return false;
+    MD5_CTX ctx;
+    MD5_Init(&ctx);
+    unsigned char bytes[16384];
+    size_t n;
+    while ((n = fread(bytes, 1, sizeof(bytes), file)) != 0) MD5_Update(&ctx, bytes, (unsigned)n);
+    MD5_Final(hash, &ctx);
+    return !ferror(file);
+}
+
+static int xor_record(FILE *patch, FILE *file) {
+    long offset, length;
+    if (!read_number(patch, &offset) || !read_number(patch, &length)) return RUP_BAD_PATCH;
+    if (fseek(file, offset, SEEK_SET)) return RUP_BAD_PATCH;
+    unsigned char diff[16384], original[sizeof(diff)];
+    while (length > 0) {
+        size_t n = length < (long)sizeof(diff) ? (size_t)length : sizeof(diff);
+        if (fread(diff, 1, n, patch) != n) return RUP_BAD_PATCH;
+        // The file was verified by MD5, so a short read means the edit lies beyond it.
+        if (fread(original, 1, n, file) != n) return ferror(file) ? RUP_IO_ERROR : RUP_BAD_PATCH;
+        if (fseek(file, -(long)n, SEEK_CUR)) return RUP_IO_ERROR;
+        for (size_t i = 0; i < n; i++) original[i] ^= diff[i];
+        if (fwrite(original, 1, n, file) != n || fseek(file, 0, SEEK_CUR)) return RUP_IO_ERROR;
+        length -= (long)n;
     }
     return 0;
 }
 
-bool md5Equals(unsigned char* m1, unsigned char* m2){
-    for(int i=0; i<16; i++){
-        if(m1[i] != m2[i]){
-            return false;
+typedef struct romPlusHeader (*rom_reader)(char *);
+static const rom_reader readers[] = {NULL, nes_read, NULL, sfam_read, n64_read, gb_read,
+                                     sms_read, mega_read, pce_read, lynx_read};
+
+static int apply_record(FILE *patch, const char *target, const char *scratch, int *next) {
+    int nameLength = fgetc(patch);
+    if (nameLength != 0) return RUP_BAD_PATCH;  // MultiPatch patches individual files.
+    int type = fgetc(patch);
+    long sourceSize, modifiedSize;
+    unsigned char sourceHash[16], modifiedHash[16], actual[16];
+    if (type == EOF || !read_number(patch, &sourceSize) || !read_number(patch, &modifiedSize) ||
+        fread(sourceHash, 1, 16, patch) != 16 || fread(modifiedHash, 1, 16, patch) != 16) return RUP_BAD_PATCH;
+
+    bool normalized = type < sizeof(readers) / sizeof(readers[0]) && readers[type];
+    struct romPlusHeader rom = {0};
+    FILE *file = NULL;
+    int result = RUP_IO_ERROR;
+    if (normalized) {
+        rom = readers[type]((char *)target);
+        if (!rom.romData || rom.romDataSize < 0) {
+            result = RUP_WRONG_TARGET;
+            goto done;
+        }
+        file = fopen(scratch, "w+b");
+        if (!file || fwrite(rom.romData, 1, rom.romDataSize, file) != (size_t)rom.romDataSize) goto done;
+        free(rom.romData);
+        rom.romData = NULL;
+    } else {
+        file = fopen(target, "r+b");
+    }
+    if (!file || !file_hash(file, actual)) goto done;
+    bool reverse = memcmp(actual, sourceHash, sizeof(actual)) != 0;
+    if (reverse && memcmp(actual, modifiedHash, sizeof(actual))) {
+        result = RUP_MD5_MISMATCH;
+        goto done;
+    }
+
+    long oldSize = reverse ? modifiedSize : sourceSize;
+    long newSize = reverse ? sourceSize : modifiedSize;
+    // The MD5 proves the contents, not the header's sizes. Sizes that disagree with the file would
+    // let the patch place data or extend the output arbitrarily.
+    struct stat info;
+    if (fstat(fileno(file), &info)) goto done;
+    if (info.st_size != oldSize) {
+        result = RUP_BAD_PATCH;
+        goto done;
+    }
+    for (;;) {
+        *next = fgetc(patch);
+        if (*next == 0 || *next == 1) break;
+        if (*next == 2) {
+            int edit = xor_record(patch, file);
+            if (edit) { result = edit; goto done; }
+        } else if (*next == 'M' || *next == 'A') {
+            long length;
+            if (!read_number(patch, &length)) { result = RUP_BAD_PATCH; goto done; }
+            if (newSize > oldSize && fseek(file, oldSize, SEEK_SET)) goto done;
+            unsigned char extra[16384];
+            while (length > 0) {
+                size_t n = length < (long)sizeof(extra) ? (size_t)length : sizeof(extra);
+                if (fread(extra, 1, n, patch) != n) { result = RUP_BAD_PATCH; goto done; }
+                if (newSize > oldSize) {
+                    for (size_t i = 0; i < n; i++) extra[i] ^= 0xff;
+                    if (fwrite(extra, 1, n, file) != n) goto done;
+                }
+                length -= (long)n;
+            }
+        } else {
+            result = RUP_BAD_PATCH;
+            goto done;
         }
     }
-    return true;
+    // Overflow records supply every added byte, so only a shrinking edit truncates.
+    if (fflush(file) || (newSize < oldSize && ftruncate(fileno(file), newSize)) || fstat(fileno(file), &info)) goto done;
+    if (info.st_size != newSize) {
+        result = RUP_BAD_PATCH;
+        goto done;
+    }
+    if (!file_hash(file, actual)) goto done;
+    if (memcmp(actual, reverse ? sourceHash : modifiedHash, sizeof(actual))) {
+        result = RUP_BAD_PATCH;
+        goto done;
+    }
+    bool unif = rom.headerDataSize == 4 && !memcmp(rom.headerData, "UNIF", 4);
+    if (rom.headerData) {
+        rom.romData = malloc(newSize ? newSize : 1);
+        if (!rom.romData || fseek(file, 0, SEEK_SET) || fread(rom.romData, 1, newSize, file) != (size_t)newSize) goto done;
+        if (unif) {
+            if (!rebuild_unif(target, (unsigned char *)rom.romData, newSize)) goto done;
+        } else if (fseek(file, 0, SEEK_SET) ||
+                   fwrite(rom.headerData, 1, rom.headerDataSize, file) != (size_t)rom.headerDataSize ||
+                   fwrite(rom.romData, 1, newSize, file) != (size_t)newSize) goto done;
+    }
+    int closed = fclose(file);
+    file = NULL;
+    if (closed || (normalized && !unif && rename(scratch, target))) goto done;
+    result = 0;
+done:
+    if (file) fclose(file);
+    free(rom.romData);
+    free(rom.headerData);
+    return result;
+}
+
+int rup2_apply(const char *patchPath, const char *target, const char *scratch) {
+    FILE *patch = fopen(patchPath, "rb");
+    if (!patch) return RUP_UNREADABLE_FILE;
+    char magic[6];
+    int result = RUP_WRONG_FORMAT;
+    if (fread(magic, 1, sizeof(magic), patch) == sizeof(magic) && !memcmp(magic, "NINJA2", 6)) {
+        result = RUP_BAD_PATCH;
+        if (fseek(patch, 2048, SEEK_SET) == 0) {
+            int next = fgetc(patch);
+            if (next == 0) result = 0;
+            while (next == 1) {
+                result = apply_record(patch, target, scratch, &next);
+                if (result) break;
+            }
+            if (!result && next != 0) result = RUP_BAD_PATCH;
+        }
+    }
+    if (ferror(patch)) result = RUP_UNREADABLE_FILE;
+    fclose(patch);
+    return result;
 }
 
 long punpack(char* buffer, unsigned char length){
@@ -445,12 +207,20 @@ long punpack(char* buffer, unsigned char length){
     return retval;
 }
 
+static void *read_bytes(FILE *file, long size) {
+    if (size < 0) return NULL;
+    void *data = malloc(size ? (size_t)size : 1);
+    if (data && fread(data, 1, size, file) != (size_t)size) { free(data); return NULL; }
+    return data;
+}
+
 struct romPlusHeader nes_read(char* infile){
-    struct romPlusHeader retval;
+    struct romPlusHeader retval = {0};
     long romSize;
     FILE* fd = fopen(infile, "rb");
-    unsigned char localBuffer[32];
-    fread(localBuffer, 1, 10, fd);
+    if (!fd) return retval;
+    unsigned char localBuffer[32] = {0};
+    if (fread(localBuffer, 1, 10, fd) != 10) { fclose(fd); return retval; }
     fseek(fd, 0, SEEK_END);
     romSize = ftell(fd);
     fseek(fd, 0, SEEK_SET);
@@ -458,56 +228,36 @@ struct romPlusHeader nes_read(char* infile){
     // Check for an iNES header.
     if(localBuffer[0] == 'N' && localBuffer[1] == 'E' && localBuffer[2] == 'S'){
         retval.headerDataSize = 0x10;
-        retval.headerData = malloc(retval.headerDataSize);
-        fread(retval.headerData, 1, retval.headerDataSize, fd);
+        retval.headerData = read_bytes(fd, retval.headerDataSize);
+        if (!retval.headerData) { fclose(fd); return retval; }
         retval.romDataSize = romSize - 0x10;
-        retval.romData = malloc(retval.romDataSize);
-        fread(retval.romData, 1, retval.romDataSize, fd);
+        retval.romData = read_bytes(fd, retval.romDataSize);
     }
     // Check for a Far Front East header.
     else if(localBuffer[8]==0xAA && localBuffer[9]==0xBB){
         retval.headerDataSize = 0x200;
-        retval.headerData = malloc(retval.headerDataSize);
-        fread(retval.headerData, 1, retval.headerDataSize, fd);
+        retval.headerData = read_bytes(fd, retval.headerDataSize);
+        if (!retval.headerData) { fclose(fd); return retval; }
         retval.romDataSize = romSize - 0x200;
-        retval.romData = malloc(retval.romDataSize);
-        fread(retval.romData, 1, retval.romDataSize, fd);
+        retval.romData = read_bytes(fd, retval.romDataSize);
     }
     // Check for a UNIF format ROM
     else if(localBuffer[0] == 'U' && localBuffer[1] == 'N' && localBuffer[2] == 'I' && localBuffer[3] == 'F'){
         retval.headerDataSize = 4;
-        retval.headerData = malloc(retval.headerDataSize);
-        strncpy(retval.headerData, "UNIF", 4);
+        retval.headerData = strdup("UNIF");
         retval.romData = malloc(romSize);
-        retval.romDataSize = 0;
-        fseek(fd, 0x20, SEEK_SET);
-        long srcLoc = 0x20;
-        fread(localBuffer, 1, 4, fd);
-        srcLoc += 4;
-        while(srcLoc < romSize){
-            if((strncmp("PRG", (char*)localBuffer, 3) == 0 ||
-                strncmp("CHR", (char*)localBuffer, 3) == 0) &&
-               ((localBuffer[3] >= '0' && localBuffer[3] <= '9') ||
-                (localBuffer[3] >= 'A' && localBuffer[3] <= 'F')))
-            {
-                fread(localBuffer, 1, 4, fd);
-                srcLoc += 4;
-                long size = punpack((char*)localBuffer, 4);
-                fread(retval.romData+retval.romDataSize, 1, size, fd);
+        if (!retval.headerData || !retval.romData || fseek(fd, 0x20, SEEK_SET)) goto failedNES;
+        while (ftell(fd) < romSize) {
+            if (fread(localBuffer, 1, 8, fd) != 8) goto failedNES;
+            long size = punpack((char *)localBuffer + 4, 4);
+            long position = ftell(fd);
+            if (position < 0 || size > romSize - position) goto failedNES;
+            bool bank = (!memcmp(localBuffer, "PRG", 3) || !memcmp(localBuffer, "CHR", 3)) &&
+                ((localBuffer[3] >= '0' && localBuffer[3] <= '9') || (localBuffer[3] >= 'A' && localBuffer[3] <= 'F'));
+            if (bank) {
+                if (fread(retval.romData + retval.romDataSize, 1, size, fd) != (size_t)size) goto failedNES;
                 retval.romDataSize += size;
-                srcLoc += size;
-            }
-            else{
-                fread(localBuffer, 1, 4, fd);
-                srcLoc += 4;
-                long size = punpack((char*)localBuffer, 4);
-                fseek(fd, size, SEEK_CUR);
-                srcLoc += size;
-            }
-            if(srcLoc < romSize){
-                fread(localBuffer, 1, 4, fd);
-                srcLoc += 4;
-            }
+            } else if (fseek(fd, size, SEEK_CUR)) goto failedNES;
         }
     }
     else{
@@ -519,64 +269,54 @@ struct romPlusHeader nes_read(char* infile){
     }
     fclose(fd);
     return retval;
+failedNES:
+    fclose(fd);
+    free(retval.headerData);
+    free(retval.romData);
+    return (struct romPlusHeader){0};
 }
 
-void rebuild_unif(char* infile, unsigned char* data){
-    FILE* fd = fopen(infile, "r+b");
-    fseek(fd, 0, SEEK_END);
-    long romSize = ftell(fd);
-    fseek(fd, 0x20, SEEK_SET);
-    long dataLoc = 0;
-    long srcLoc = 0x20;
-    unsigned char localBuffer[32];
-    fread(localBuffer, 1, 4, fd);
-    srcLoc += 4;
-    while(srcLoc < romSize){
-        if((strncmp("PRG", (char*)localBuffer, 3) == 0 ||
-            strncmp("CHR", (char*)localBuffer, 3) == 0) &&
-           ((localBuffer[3] >= '0' && localBuffer[3] <= '9') ||
-            (localBuffer[3] >= 'A' && localBuffer[3] <= 'F')))
-        {
-            fread(localBuffer, 1, 4, fd);
-            srcLoc += 4;
-            long size = punpack((char*)localBuffer, 4);
-            fwrite(data + dataLoc, 1, size, fd);
-            dataLoc += size;
-            srcLoc += size;
-        }
-        else{
-            fread(localBuffer, 1, 4, fd);
-            srcLoc += 4;
-            long size = punpack((char*)localBuffer, 4);
-            //Seek ahead by size, because we don't care about this bank
-            fseek(fd, size, SEEK_CUR);
-            srcLoc += size;
-        }
-        if(srcLoc < romSize){
-            fread(localBuffer, 1, 4, fd);
-            srcLoc += 4;
+static bool rebuild_unif(const char *infile, const unsigned char *data, size_t length) {
+    FILE *file = fopen(infile, "r+b");
+    if (!file) return false;
+    unsigned char chunk[8];
+    size_t used = 0;
+    bool ok = fseek(file, 0x20, SEEK_SET) == 0;
+    while (ok && used < length) {
+        if (fread(chunk, 1, sizeof(chunk), file) != sizeof(chunk)) { ok = false; break; }
+        long size = punpack((char *)chunk + 4, 4);
+        bool bank = (!memcmp(chunk, "PRG", 3) || !memcmp(chunk, "CHR", 3)) &&
+                    ((chunk[3] >= '0' && chunk[3] <= '9') || (chunk[3] >= 'A' && chunk[3] <= 'F'));
+        if (bank) {
+            ok = (size_t)size <= length - used && !fseek(file, 0, SEEK_CUR) &&
+                 fwrite(data + used, 1, size, file) == (size_t)size && !fseek(file, 0, SEEK_CUR);
+            used += size;
+        } else {
+            ok = fseek(file, size, SEEK_CUR) == 0;
         }
     }
-    fclose(fd);
+    if (fclose(file)) ok = false;
+    return ok && used == length;
 }
 
 const int SNES_HEADER = 0x200;
 const int KBYTE = 0x400;
 
 struct romPlusHeader sfam_read(char* infile){
-    struct romPlusHeader retval;
+    struct romPlusHeader retval = {0};
     retval.headerData = NULL;
     retval.headerDataSize = 0;
     //Intialize defaults in case of no header
     long romSize;
     FILE* fd = fopen(infile, "rb");
+    if (!fd) return retval;
     char* fddump;
     fseek(fd, 0, SEEK_END);
     romSize = ftell(fd);
     fseek(fd, 0, SEEK_SET);
-    fddump = malloc(romSize);
-    fread(fddump, 1, romSize, fd);
+    fddump = read_bytes(fd, romSize);
     fclose(fd);
+    if (!fddump || romSize < 0x8000) { free(fddump); return retval; }
     
     // "SUPERUFO"
     char ufotest[8];
@@ -588,16 +328,19 @@ struct romPlusHeader sfam_read(char* infile){
     if(strncmp((const char*)(fddump+0x1e8), "NSRT", 4) == 0){
         retval.headerDataSize = SNES_HEADER;
         retval.headerData = malloc(SNES_HEADER);
+        if (!retval.headerData) { free(fddump); return retval; }
         memcpy(retval.headerData, fddump, SNES_HEADER);
     }
     if(romSize % (32 * KBYTE) != 0){
         //Remove header
         romSize = romSize - SNES_HEADER;
         char *tempDump = malloc(romSize);
+        if (!tempDump) { free(fddump); return retval; }
         memcpy(tempDump, fddump + SNES_HEADER, romSize);
         free(fddump);
         fddump = tempDump;
     }
+    if (romSize < 0x8000) { free(fddump); return retval; }
     long inverse = punpack((fddump+0x7fdc), 2);
     long checksum = punpack((fddump+0x7fde), 2);
     int romstate = fddump[0x7fd5] % 0x10;
@@ -643,9 +386,10 @@ struct romPlusHeader sfam_read(char* infile){
         };
         if(romSize == 512 * KBYTE * 5 && strncmp(ufotest, "SUPERUFO", 8) != 0){
             char* deinterleave = malloc(romSize);
+            if (!deinterleave) { free(fddump); return retval; }
             for(int i=0; i<0x50; i++){
                 int chunkSrc =  i * 32 * KBYTE;
-                int chunkDst = chart_20mbit[i]*(i*32*KBYTE);
+                int chunkDst = chart_20mbit[i]*(32*KBYTE);
                 memcpy(deinterleave + chunkDst, fddump + chunkSrc, 32*KBYTE);
             }
             free(fddump);
@@ -655,9 +399,10 @@ struct romPlusHeader sfam_read(char* infile){
         }
         else if(romSize == 512 * KBYTE * 6 && strncmp(ufotest, "SUPERUFO", 8) != 0){
             char* deinterleave = malloc(romSize);
+            if (!deinterleave) { free(fddump); return retval; }
             for(int i=0; i<0x60; i++){
                 int chunkSrc =  i * 32 * KBYTE;
-                int chunkDst = chart_24mbit[i]*(i*32*KBYTE);
+                int chunkDst = chart_24mbit[i]*(32*KBYTE);
                 memcpy(deinterleave + chunkDst, fddump + chunkSrc, 32*KBYTE);
             }
             free(fddump);
@@ -667,9 +412,10 @@ struct romPlusHeader sfam_read(char* infile){
         }
         else if(romSize == 512 * KBYTE * 12 && strncmp(ufotest, "SUPERUFO", 8) != 0){
             char* deinterleave = malloc(romSize);
+            if (!deinterleave) { free(fddump); return retval; }
             for(int i=0; i<0xC0; i++){
                 int chunkSrc =  i * 32 * KBYTE;
-                int chunkDst = chart_48mbit[i]*(i*32*KBYTE);
+                int chunkDst = chart_48mbit[i]*(32*KBYTE);
                 memcpy(deinterleave + chunkDst, fddump + chunkSrc, 32*KBYTE);
             }
             free(fddump);
@@ -680,6 +426,7 @@ struct romPlusHeader sfam_read(char* infile){
         else{
             int chunks = (int)(romSize / (32*KBYTE));
             char* deinterleave = malloc(romSize);
+            if (!deinterleave) { free(fddump); return retval; }
             for(int i=0; i<chunks/2; i++){
                 int chunkSrc = (i + (chunks/2)) * 32 * KBYTE;
                 int chunkDst =  (i*2) * 32 * KBYTE;
@@ -694,6 +441,7 @@ struct romPlusHeader sfam_read(char* infile){
             return retval;
         }
     }
+    if (romSize < 0x10000) { free(fddump); return retval; }
     inverse = punpack((fddump+0xffdc), 2);
     checksum = punpack((fddump+0xffde), 2);
     romstate = fddump[0xffd5] % 0x10;
@@ -709,24 +457,24 @@ struct romPlusHeader sfam_read(char* infile){
         retval.romDataSize = romSize;
         return retval;
     }
-    //Bad data.
+    free(fddump);
     return retval;
 }
 
 struct romPlusHeader n64_read(char* infile){
-    struct romPlusHeader retval;
+    struct romPlusHeader retval = {0};
     retval.headerData = NULL;
     retval.headerDataSize = 0;
     //No header on N64
     long romSize;
     FILE* fd = fopen(infile, "rb");
+    if (!fd) return retval;
     fseek(fd, 0, SEEK_END);
     romSize = ftell(fd);
     fseek(fd, 0, SEEK_SET);
-    unsigned char* romData = malloc(romSize);
-    fread(romData, 1, romSize, fd);
+    unsigned char* romData = read_bytes(fd, romSize);
     fclose(fd);
-    if(romData[0]==0x37 && romData[1]==0x80 && romData[2]==0x40 && romData[3]==0x12){
+    if(romData && romSize >= 4 && !(romSize % 2) && romData[0]==0x37 && romData[1]==0x80 && romData[2]==0x40 && romData[3]==0x12){
         //Interleaved - Well, they call it interleaved but it's really just byte swapped.
         unsigned char temp;
         for(int i = 0; i < romSize; i+=2){
@@ -741,11 +489,12 @@ struct romPlusHeader n64_read(char* infile){
 }
 
 struct romPlusHeader gb_read(char* infile){
-    struct romPlusHeader retval;
+    struct romPlusHeader retval = {0};
     retval.headerData = NULL;
     retval.headerDataSize = 0;
     long romSize;
     FILE* fd = fopen(infile, "rb");
+    if (!fd) return retval;
     fseek(fd, 0, SEEK_END);
     romSize = ftell(fd);
     fseek(fd, 0, SEEK_SET);
@@ -754,8 +503,7 @@ struct romPlusHeader gb_read(char* infile){
         fseek(fd, 0x200, SEEK_SET);
         romSize -= 0x200;
     }
-    unsigned char* romData = malloc(romSize);
-    fread(romData, 1, romSize, fd);
+    unsigned char* romData = read_bytes(fd, romSize);
     fclose(fd);
     retval.romData = (char*)romData;
     retval.romDataSize = romSize;
@@ -764,11 +512,12 @@ struct romPlusHeader gb_read(char* infile){
 }
 
 struct romPlusHeader sms_read(char* infile){
-    struct romPlusHeader retval;
+    struct romPlusHeader retval = {0};
     retval.headerData = NULL;
     retval.headerDataSize = 0;
     long romSize;
     FILE* fd = fopen(infile, "rb");
+    if (!fd) return retval;
     fseek(fd, 0, SEEK_END);
     romSize = ftell(fd);
     fseek(fd, 0x7ff4, SEEK_SET);
@@ -784,9 +533,9 @@ struct romPlusHeader sms_read(char* infile){
             fseek(fd, 0x200, SEEK_SET);
             romSize -= 0x200;
             retval.romDataSize = romSize;
-            retval.romData = malloc(romSize);
-            fread(retval.romData, 1, romSize, fd);
+            retval.romData = read_bytes(fd, romSize);
             fclose(fd);
+            if (!retval.romData) return retval;
             long num_blocks = romSize / (16*KBYTE);
             for(int i = 0; i < num_blocks; i++){
                 smd_deint(retval.romData+(i*16*KBYTE));
@@ -796,8 +545,7 @@ struct romPlusHeader sms_read(char* infile){
     }
     //Not SMD, just read it as binary
     fseek(fd, 0, SEEK_SET);
-    unsigned char* romData = malloc(romSize);
-    fread(romData, 1, romSize, fd);
+    unsigned char* romData = read_bytes(fd, romSize);
     fclose(fd);
     retval.romData = (char*)romData;
     retval.romDataSize = romSize;
@@ -818,11 +566,12 @@ void smd_deint(char* romData){
 }
 
 struct romPlusHeader mega_read(char* infile){
-    struct romPlusHeader retval;
+    struct romPlusHeader retval = {0};
     retval.headerData = NULL;
     retval.headerDataSize = 0;
     long romSize;
     FILE* fd = fopen(infile, "rb");
+    if (!fd) return retval;
     fseek(fd, 0, SEEK_END);
     romSize = ftell(fd);
     fseek(fd, 0x100, SEEK_SET);
@@ -838,9 +587,9 @@ struct romPlusHeader mega_read(char* infile){
             fseek(fd, 0x200, SEEK_SET);
             romSize -= 0x200;
             retval.romDataSize = romSize;
-            retval.romData = malloc(romSize);
-            fread(retval.romData, 1, romSize, fd);
+            retval.romData = read_bytes(fd, romSize);
             fclose(fd);
+            if (!retval.romData) return retval;
             long num_blocks = romSize / (16*KBYTE);
             for(int i = 0; i < num_blocks; i++){
                 smd_deint(retval.romData+(i*16*KBYTE));
@@ -850,8 +599,7 @@ struct romPlusHeader mega_read(char* infile){
     }
     //Not SMD, just read it as binary
     fseek(fd, 0, SEEK_SET);
-    unsigned char* romData = malloc(romSize);
-    fread(romData, 1, romSize, fd);
+    unsigned char* romData = read_bytes(fd, romSize);
     fclose(fd);
     retval.romData = (char*)romData;
     retval.romDataSize = romSize;
@@ -859,11 +607,12 @@ struct romPlusHeader mega_read(char* infile){
 }
 
 struct romPlusHeader pce_read(char* infile){
-    struct romPlusHeader retval;
+    struct romPlusHeader retval = {0};
     retval.headerData = NULL;
     retval.headerDataSize = 0;
     long romSize;
     FILE* fd = fopen(infile, "rb");
+    if (!fd) return retval;
     fseek(fd, 0, SEEK_END);
     romSize = ftell(fd);
     fseek(fd, 0, SEEK_SET);
@@ -872,8 +621,7 @@ struct romPlusHeader pce_read(char* infile){
         fseek(fd, 0x200, SEEK_SET);
         romSize -= 0x200;
     }
-    unsigned char* romData = malloc(romSize);
-    fread(romData, 1, romSize, fd);
+    unsigned char* romData = read_bytes(fd, romSize);
     fclose(fd);
     retval.romData = (char*)romData;
     retval.romDataSize = romSize;
@@ -881,11 +629,12 @@ struct romPlusHeader pce_read(char* infile){
 }
 
 struct romPlusHeader lynx_read(char* infile){
-    struct romPlusHeader retval;
+    struct romPlusHeader retval = {0};
     retval.headerData = NULL;
     retval.headerDataSize = 0;
     long romSize;
     FILE* fd = fopen(infile, "rb");
+    if (!fd) return retval;
     fseek(fd, 0, SEEK_END);
     romSize = ftell(fd);
     fseek(fd, 0, SEEK_SET);
@@ -895,12 +644,11 @@ struct romPlusHeader lynx_read(char* infile){
     //Check for a LYNX header
     if(strncmp(lynx, "LYNX", 4)==0){
         retval.headerDataSize = 0x40;
-        retval.headerData = malloc(0x40);
-        fread(retval.headerData, 1, 0x40, fd);
+        retval.headerData = read_bytes(fd, 0x40);
+        if (!retval.headerData) { fclose(fd); return retval; }
         romSize -= 0x40;
     }
-    unsigned char* romData = malloc(romSize);
-    fread(romData, 1, romSize, fd);
+    unsigned char* romData = read_bytes(fd, romSize);
     fclose(fd);
     retval.romData = (char*)romData;
     retval.romDataSize = romSize;
