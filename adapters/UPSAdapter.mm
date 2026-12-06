@@ -13,7 +13,8 @@
                                   [input fileSystemRepresentation], NO, //<-- Do not verify input param
                                   [output fileSystemRepresentation], &manifestinfo, NO);
     
-    if(result.level == el_warning){
+    // Flips writes the output for every level below el_notthis, such as an IPS that changed nothing.
+    if(result.level != el_ok && result.level < el_notthis){
         return [MPPatchResult newMessage:[@"Warning: " stringByAppendingFormat:@"%s", result.description] isWarning:YES];
     }
     else if(result.level != el_ok){

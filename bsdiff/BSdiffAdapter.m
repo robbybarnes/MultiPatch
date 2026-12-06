@@ -15,6 +15,8 @@ extern int bsdiff_perform(char* oldfile, char* newfile, char* patchfile);
 	if(err > 0){
 		if(err==2)
 			return [MPPatchResult newMessage:@"Failed to apply BSdiff patch. Your patch file appears to be corrupt." isWarning:NO];
+		if(err==5)
+			return [MPPatchResult newMessage:@"Not enough memory to apply BSDiff patch. The patch may be corrupt, or the files are too big." isWarning:NO];
         return [MPPatchResult newMessage:@"Failed to apply BSdiff patch!" isWarning:NO];
     }
 	

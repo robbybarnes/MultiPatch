@@ -17,5 +17,7 @@ int makePPF(const char* originalFile, const char* modifiedFile, const char* ppfP
 #define PPFERROR_FAILED_TO_CREATE -6
 #define PPFERROR_HEADER_FAILED -7
 #define PPFERROR_OUT_OF_MEMORY -8
+#define PPFERROR_PATCH_CORRUPT -9
+#define PPFERROR_WRITE_FAILED -10
 
 #endif /* ppf3_h */
