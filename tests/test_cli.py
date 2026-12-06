@@ -127,6 +127,50 @@ class PatchTests(unittest.TestCase):
         self.assertIn(b"Warning", result.stderr)
         self.assertEqual(self.output.read_bytes(), b"xbC")
 
+    def test_replacement_and_failed_output_preservation(self):
+        for ext in ("ips", "bps", "ppf", "delta", "bsdiff"):
+            patch = self.dir / ("edit." + ext)
+            patch.write_bytes(b"previous")
+            self.cli("--create", self.source, self.modified, patch)
+            self.output.write_bytes(b"previous")
+            self.cli("--apply", patch, self.source, self.output)
+            self.assertEqual(self.output.read_bytes(), self.modified.read_bytes())
+        for ext in ("rup", "ups"):
+            self.source.write_bytes(b"abc")
+            patch = self.dir / ("edit." + ext)
+            patch.write_bytes(apply_only_fixture(ext))
+            self.cli("--apply", patch.name, self.source.name, self.output.name)
+            self.assertEqual(self.output.read_bytes(), b"Abc")
+        self.source.write_bytes(b"different")
+        for ext in ("bps", "rup", "ups"):
+            self.output.write_bytes(b"keep me")
+            self.cli("--apply", self.dir / ("edit." + ext), self.source, self.output, success=False)
+            self.assertEqual(self.output.read_bytes(), b"keep me")
+        existing = self.dir / "existing.ppf"
+        existing.write_bytes(b"previous patch")
+        self.cli("--create", self.source, self.modified, existing, success=False)
+        self.assertEqual(existing.read_bytes(), b"previous patch")
+        self.assertEqual(list(self.dir.glob(".multipatch-*")), [])
+
+    def test_rejects_input_aliases(self):
+        patch = self.dir / "edit.bps"
+        self.cli("--create", self.source, self.modified, patch)
+        for operation, first, second in (("--apply", patch, self.source),
+                                         ("--create", self.source, self.modified)):
+            for original in (first, second):
+                before = original.read_bytes()
+                for kind in ("same", "hard", "symbolic"):
+                    with self.subTest(operation=operation, kind=kind, original=original.name):
+                        alias = original if kind == "same" else self.dir / (kind + ".bps")
+                        if kind == "hard":
+                            os.link(original, alias)
+                        elif kind == "symbolic":
+                            alias.symlink_to(original)
+                        self.cli(operation, first, second, alias, success=False)
+                        self.assertEqual(original.read_bytes(), before)
+                        if alias != original:
+                            alias.unlink()
+
     def test_apply_only_formats(self):
         self.source.write_bytes(b"abc")
         for ext in ("ups", "rup"):

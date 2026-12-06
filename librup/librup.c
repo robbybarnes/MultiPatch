@@ -31,7 +31,7 @@ struct romPlusHeader lynx_read(char* infile);
 bool md5Equals(unsigned char* m1, unsigned char* m2);
 void rebuild_unif(char* infile, unsigned char* data);
 
-int rup2_apply (const char* rup_file, const char* targetPath){
+int rup2_apply (const char* rup_file, const char* targetPath, const char* scratch){
     char buffer[4096];
     bool revert = false;
     long ssize = 0, msize = 0;
@@ -41,6 +41,7 @@ int rup2_apply (const char* rup_file, const char* targetPath){
     
     FILE* rup = fopen(rup_file, "rb");
     FILE* fo = NULL;
+    if (!rup) return RUP_UNREADABLE_FILE;
     int r = fseek(rup, 0, SEEK_SET);
     if(r){
         if(rup){
@@ -102,13 +103,12 @@ int rup2_apply (const char* rup_file, const char* targetPath){
                 fclose(fo);
                 fo = NULL;
                 // If ninja.src exists, we're working on a temp file. Overwrite the original.
-                if(access("ninja.src", F_OK) != -1){
+                if(access(scratch, F_OK) != -1){
                     unsigned long pathLen = strlen(targetPath) + strlen(name) + 1;
                     char* targetName = malloc(pathLen);
                     strcpy(targetName, targetPath);
                     targetName = strcat(targetName, name);
-                    remove(targetName);
-                    rename("ninja.src", targetName);
+                    if (rename(scratch, targetName)) { free(targetName); fclose(rup); return RUP_UNREADABLE_FILE; }
                     free(targetName);
                 }
                 name = NULL;
@@ -120,10 +120,9 @@ int rup2_apply (const char* rup_file, const char* targetPath){
             fread(buffer, 1, 1, rup);
             unsigned char temp = buffer[0];
             if(temp > 0){
-                fread(buffer, 1, temp, rup);
-                name = malloc(temp+2);
-                name[0] = '/';
-                strncpy(name+1, buffer, temp);
+                // MultiPatch accepts one regular input file, not directory patches.
+                fclose(rup);
+                return RUP_BAD_PATCH;
             }
             else{
                 //Empty string
@@ -155,7 +154,7 @@ int rup2_apply (const char* rup_file, const char* targetPath){
                     struct romPlusHeader rph = nes_read(currentFileName);
                     header = rph.headerData;
                     headerSize = rph.headerDataSize;
-                    fo = fopen("ninja.src", "wb");
+                    fo = fopen(scratch, "wb");
                     fwrite(rph.romData, 1, rph.romDataSize, fo);
                     fclose(fo);
                     fo = NULL;
@@ -167,7 +166,7 @@ int rup2_apply (const char* rup_file, const char* targetPath){
                     struct romPlusHeader rph = sfam_read(currentFileName);
                     header = rph.headerData;
                     headerSize = rph.headerDataSize;
-                    fo = fopen("ninja.src", "wb");
+                    fo = fopen(scratch, "wb");
                     fwrite(rph.romData, 1, rph.romDataSize, fo);
                     fclose(fo);
                     fo = NULL;
@@ -177,7 +176,7 @@ int rup2_apply (const char* rup_file, const char* targetPath){
                 case 4: //N64
                 {
                     struct romPlusHeader rph = n64_read(currentFileName);
-                    fo = fopen("ninja.src", "wb");
+                    fo = fopen(scratch, "wb");
                     fwrite(rph.romData, 1, rph.romDataSize, fo);
                     fclose(fo);
                     fo = NULL;
@@ -187,7 +186,7 @@ int rup2_apply (const char* rup_file, const char* targetPath){
                 case 5: //Gameboy
                 {
                     struct romPlusHeader rph = gb_read(currentFileName);
-                    fo = fopen("ninja.src", "wb");
+                    fo = fopen(scratch, "wb");
                     fwrite(rph.romData, 1, rph.romDataSize, fo);
                     fclose(fo);
                     fo = NULL;
@@ -197,7 +196,7 @@ int rup2_apply (const char* rup_file, const char* targetPath){
                 case 6: //Sega Master System
                 {
                     struct romPlusHeader rph = sms_read(currentFileName);
-                    fo = fopen("ninja.src", "wb");
+                    fo = fopen(scratch, "wb");
                     fwrite(rph.romData, 1, rph.romDataSize, fo);
                     fclose(fo);
                     fo = NULL;
@@ -207,7 +206,7 @@ int rup2_apply (const char* rup_file, const char* targetPath){
                 case 7: //Sega Genesis / MegaDrive
                 {
                     struct romPlusHeader rph = mega_read(currentFileName);
-                    fo = fopen("ninja.src", "wb");
+                    fo = fopen(scratch, "wb");
                     fwrite(rph.romData, 1, rph.romDataSize, fo);
                     fclose(fo);
                     fo = NULL;
@@ -217,7 +216,7 @@ int rup2_apply (const char* rup_file, const char* targetPath){
                 case 8: //PC Engine / TurboGrafix 16
                 {
                     struct romPlusHeader rph = pce_read(currentFileName);
-                    fo = fopen("ninja.src", "wb");
+                    fo = fopen(scratch, "wb");
                     fwrite(rph.romData, 1, rph.romDataSize, fo);
                     fclose(fo);
                     fo = NULL;
@@ -229,7 +228,7 @@ int rup2_apply (const char* rup_file, const char* targetPath){
                     struct romPlusHeader rph = lynx_read(currentFileName);
                     header = rph.headerData;
                     headerSize = rph.headerDataSize;
-                    fo = fopen("ninja.src", "wb");
+                    fo = fopen(scratch, "wb");
                     fwrite(rph.romData, 1, rph.romDataSize, fo);
                     fclose(fo);
                     fo = NULL;
@@ -240,8 +239,8 @@ int rup2_apply (const char* rup_file, const char* targetPath){
             
             MD5_CTX myMd5er;
             MD5_Init(&myMd5er);
-            if(access("ninja.src", F_OK) != -1){
-                fo = fopen("ninja.src", "rb");
+            if(access(scratch, F_OK) != -1){
+                fo = fopen(scratch, "rb");
                 long amountRead = 0;
                 do{
                     amountRead = fread(buffer, 1, 4096, fo);
@@ -277,8 +276,8 @@ int rup2_apply (const char* rup_file, const char* targetPath){
                 rup = NULL;
                 return RUP_MD5_MISMATCH; //Bad input file, can't patch
             }
-            if(access("ninja.src", F_OK) != -1){
-                fo = fopen("ninja.src", "r+b");
+            if(access(scratch, F_OK) != -1){
+                fo = fopen(scratch, "r+b");
             }
             else{
                 fo = fopen(currentFileName, "r+b");
@@ -388,7 +387,7 @@ int rup2_apply (const char* rup_file, const char* targetPath){
         header = NULL;
         fclose(fo);
         fo = NULL;
-        remove("ninja.src"); //Rebuild_unif wrote into the original already.
+        remove(scratch); //Rebuild_unif wrote into the original already.
     }
     else if(header){
         fseek(fo, 0, SEEK_END);
@@ -407,13 +406,12 @@ int rup2_apply (const char* rup_file, const char* targetPath){
         fclose(fo);
         fo = NULL;
     }
-    if(access("ninja.src", F_OK) != -1){
+    if(access(scratch, F_OK) != -1){
         unsigned long pathLen = strlen(targetPath) + strlen(name) + 1;
         char* targetName = malloc(pathLen);
         strcpy(targetName, targetPath);
         targetName = strcat(targetName, name);
-        remove(targetName);
-        rename("ninja.src", targetName);
+        if (rename(scratch, targetName)) { free(targetName); fclose(rup); return RUP_UNREADABLE_FILE; }
         free(targetName);
     }
     if(rup){

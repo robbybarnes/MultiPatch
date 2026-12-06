@@ -11,7 +11,7 @@
 #include <stdio.h>
 
 //Apply RUP patch.
-int rup2_apply (const char* rup_file, const char* target_File);
+int rup2_apply (const char* rup_file, const char* target_File, const char* scratch);
 //No create functionality, because nobody should use this format anymore.
 //Even the creator of the format doesn't use it anymore. Use BPS instead.
 static const int RUP_WRONG_FORMAT = -1;

@@ -8,20 +8,17 @@
 #import "RUPAdapter.h"
 #include "librup.h"
 
+#include <copyfile.h>
+#include <sys/stat.h>
+
 @implementation RUPAdapter
 +(MPPatchResult*)ApplyPatch:(NSString*)patch toFile:(NSString*)input andCreate:(NSString*)output{
-    if(![input isEqualToString:output]){
-        NSFileManager* fileMan = [NSFileManager defaultManager];
-        NSError* error;
-        if(![fileMan copyItemAtPath:input toPath:output error:&error])
-        {
-            return [MPPatchResult newMessage:@"Unable to open original file or write to output file." isWarning:NO];
-        }
+    if (copyfile(input.fileSystemRepresentation, output.fileSystemRepresentation, NULL, COPYFILE_DATA) ||
+        chmod(output.fileSystemRepresentation, 0600)) {
+        return [MPPatchResult newMessage:@"Could not copy the original into the temporary output." isWarning:NO];
     }
-    //Need to be in temp directory for creating ninja.src temp files on macOS 10.7. 
-    chdir([NSTemporaryDirectory() fileSystemRepresentation]);
-    
-    int result = rup2_apply([patch fileSystemRepresentation], [output fileSystemRepresentation]);
+    NSString *scratch = [output.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"ninja.src"];
+    int result = rup2_apply(patch.fileSystemRepresentation, output.fileSystemRepresentation, scratch.fileSystemRepresentation);
     if(result != 0){
         switch(result){
             case RUP_WRONG_FORMAT:

@@ -39,6 +39,55 @@ static const MPFormatInfo *infoForFormat(PatchFormat format) {
     return NULL;
 }
 
+static MPPatchResult *fileError(NSString *message) {
+    return [MPPatchResult newMessage:message isWarning:NO];
+}
+
+static BOOL sameFile(struct stat a, struct stat b) {
+    return a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+}
+
+static MPPatchResult *writeOutput(NSString *first, NSString *second, NSString *destination,
+                                  MPPatchResult *(^operation)(NSString *)) {
+    struct stat inputA, inputB, existing;
+    if (!first.length || !second.length || !destination.length ||
+        stat(first.fileSystemRepresentation, &inputA) || !S_ISREG(inputA.st_mode) ||
+        stat(second.fileSystemRepresentation, &inputB) || !S_ISREG(inputB.st_mode) ||
+        access(first.fileSystemRepresentation, R_OK) || access(second.fileSystemRepresentation, R_OK)) {
+        return fileError(@"Choose two readable input files and an output location.");
+    }
+    const char *dest = destination.fileSystemRepresentation;
+    BOOL replacing = lstat(dest, &existing) == 0;
+    if (replacing) {
+        if (!S_ISREG(existing.st_mode) || sameFile(existing, inputA) || sameFile(existing, inputB)) {
+            return fileError(@"Choose an output file distinct from both inputs. The output cannot be a link or directory.");
+        }
+        if (access(dest, W_OK)) return fileError(@"The existing output file is read-only.");
+    } else if (errno != ENOENT) {
+        return fileError(@"Cannot access the selected destination.");
+    }
+
+    NSString *parent = destination.stringByDeletingLastPathComponent;
+    if (!parent.length) parent = @".";
+    NSString *folder = [parent stringByAppendingPathComponent:
+                        [@".multipatch-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+    // A private directory on the destination volume also isolates codec scratch files.
+    if (mkdir(folder.fileSystemRepresentation, 0700)) return fileError(@"Cannot create a temporary output folder.");
+    NSString *staged = [folder stringByAppendingPathComponent:@"output"];
+    MPPatchResult *result = operation(staged);
+    if (!result || result.IsWarning) {
+        struct stat current;
+        BOOL exists = lstat(dest, &current) == 0;
+        BOOL changed = replacing ? !exists || !sameFile(current, existing) : exists || errno != ENOENT;
+        if (changed || (replacing && chmod(staged.fileSystemRepresentation, existing.st_mode & 0777)) ||
+            renamex_np(staged.fileSystemRepresentation, dest, replacing ? 0 : RENAME_EXCL)) {
+            result = fileError(@"Could not publish the completed file. Check the destination and try again.");
+        }
+    }
+    [[NSFileManager defaultManager] removeItemAtPath:folder error:NULL];
+    return result;
+}
+
 @implementation MPPatchEngine
 + (PatchFormat)detectPatchAtPath:(NSString *)path {
     if (!path.length) return UNKNOWNPAT;
@@ -89,28 +138,32 @@ static const MPFormatInfo *infoForFormat(PatchFormat format) {
 
 + (MPPatchResult *)applyPatch:(NSString *)patch toFile:(NSString *)source output:(NSString *)output
                ignoreChecksum:(BOOL)ignoreChecksum {
-    switch ([self detectPatchAtPath:patch]) {
-        case IPSPAT: return [IPSAdapter ApplyPatch:patch toFile:source andCreate:output];
-        case BPSDELTA: return [BPSAdapter ApplyPatch:patch toFile:source andCreate:output ignoreChecksum:ignoreChecksum];
-        case XDELTAPAT: return [XDeltaAdapter ApplyPatch:patch toFile:source andCreate:output ignoreChecksum:ignoreChecksum];
-        case BSDIFFPAT: return [BSdiffAdapter ApplyPatch:patch toFile:source andCreate:output];
-        case PPFPAT: return [PPFAdapter ApplyPatch:patch toFile:source andCreate:output];
-        case RUPPAT: return [RUPAdapter ApplyPatch:patch toFile:source andCreate:output];
-        case UPSPAT: return [UPSAdapter ApplyPatch:patch toFile:source andCreate:output];
-        default: return [MPPatchResult newMessage:@"Unrecognized or unreadable patch file." isWarning:NO];
-    }
+    return writeOutput(patch, source, output, ^MPPatchResult *(NSString *staged) {
+        switch ([self detectPatchAtPath:patch]) {
+            case IPSPAT: return [IPSAdapter ApplyPatch:patch toFile:source andCreate:staged];
+            case BPSDELTA: return [BPSAdapter ApplyPatch:patch toFile:source andCreate:staged ignoreChecksum:ignoreChecksum];
+            case XDELTAPAT: return [XDeltaAdapter ApplyPatch:patch toFile:source andCreate:staged ignoreChecksum:ignoreChecksum];
+            case BSDIFFPAT: return [BSdiffAdapter ApplyPatch:patch toFile:source andCreate:staged];
+            case PPFPAT: return [PPFAdapter ApplyPatch:patch toFile:source andCreate:staged];
+            case RUPPAT: return [RUPAdapter ApplyPatch:patch toFile:source andCreate:staged];
+            case UPSPAT: return [UPSAdapter ApplyPatch:patch toFile:source andCreate:staged];
+            default: return [MPPatchResult newMessage:@"Unrecognized or unreadable patch file." isWarning:NO];
+        }
+    });
 }
 
 + (MPPatchResult *)createPatch:(PatchFormat)format original:(NSString *)source
                      modified:(NSString *)modified output:(NSString *)output {
-    switch (format) {
-        case IPSPAT: return [IPSAdapter CreatePatch:source withMod:modified andCreate:output];
-        case BPSDELTA: return [BPSAdapter CreatePatchDelta:source withMod:modified andCreate:output];
-        case BPSPAT: return [BPSAdapter CreatePatchLinear:source withMod:modified andCreate:output];
-        case BSDIFFPAT: return [BSdiffAdapter CreatePatch:source withMod:modified andCreate:output];
-        case XDELTAPAT: return [XDeltaAdapter CreatePatch:source withMod:modified andCreate:output];
-        case PPFPAT: return [PPFAdapter CreatePatch:source withMod:modified andCreate:output];
-        default: return [MPPatchResult newMessage:@"Cannot create a patch in this format." isWarning:NO];
-    }
+    return writeOutput(source, modified, output, ^MPPatchResult *(NSString *staged) {
+        switch (format) {
+            case IPSPAT: return [IPSAdapter CreatePatch:source withMod:modified andCreate:staged];
+            case BPSDELTA: return [BPSAdapter CreatePatchDelta:source withMod:modified andCreate:staged];
+            case BPSPAT: return [BPSAdapter CreatePatchLinear:source withMod:modified andCreate:staged];
+            case BSDIFFPAT: return [BSdiffAdapter CreatePatch:source withMod:modified andCreate:staged];
+            case XDELTAPAT: return [XDeltaAdapter CreatePatch:source withMod:modified andCreate:staged];
+            case PPFPAT: return [PPFAdapter CreatePatch:source withMod:modified andCreate:staged];
+            default: return [MPPatchResult newMessage:@"Cannot create a patch in this format." isWarning:NO];
+        }
+    });
 }
 @end

@@ -134,9 +134,11 @@ int makePPF(const char* originalFile, const char* modifiedFile, const char* ppfP
     Arg.modname=modifiedFile;
     Arg.ppfname=ppfPath;
 
+    ppf = bin = mod = fileid = NULL;
     int retval = OpenFilesForCreate();
     if(retval >= 0){
         retval = PPFCreatePatch();
+        if (ferror(bin) || ferror(mod) || ferror(ppf) || fflush(ppf)) retval = PPFERROR_FAILED_TO_CREATE;
         CloseAllFiles();
     }
 
@@ -609,7 +611,7 @@ int OpenFilesForCreate(void){
 	fseeko64(bin,0,SEEK_END);
 	fseeko64(mod,0,SEEK_END);
 	fl1=ftello64(bin);
-	fl2=ftello64(bin);
+	fl2=ftello64(mod);
 	//Check if files have same size.
 	if(fl1 != fl2){
 #ifndef NO_PRINTF
@@ -651,6 +653,7 @@ void CloseAllFiles(void){
 	if(bin) fclose(bin);
 	if(mod) fclose(mod);
 	if(fileid) fclose(fileid);
+    ppf = bin = mod = fileid = NULL;
 }
 
 
