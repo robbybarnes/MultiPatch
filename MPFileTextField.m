@@ -7,47 +7,42 @@
 
 @implementation MPFileTextField
 
--(id)init{
-    if(self=[super init]){
-        [self registerForDraggedTypes:@[NSURLPboardType]];
+static NSURL *regularFileURLFromDraggingInfo(id<NSDraggingInfo> sender) {
+    NSArray<NSURL *> *fileList = [[sender draggingPasteboard] readObjectsForClasses:@[[NSURL class]]
+                                                                            options:@{NSPasteboardURLReadingFileURLsOnlyKey: @YES}];
+    if (fileList.count != 1) return nil;
+    NSURL *url = fileList.firstObject;
+    if (!url.isFileURL) return nil;
+    NSNumber *isDirectory = nil;
+    if ([url getResourceValue:&isDirectory forKey:NSURLIsDirectoryKey error:nil] && isDirectory.boolValue) {
+        return nil;
+    }
+    return url;
+}
+
+-(instancetype)initWithFrame:(NSRect)frameRect{
+    if((self = [super initWithFrame:frameRect])){
+        [self registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
     }
     return self;
 }
 
--(id)initWithCoder:(NSCoder *)coder{
-    if(self=[super initWithCoder:coder]){
-        [self registerForDraggedTypes:@[NSURLPboardType]];
+-(instancetype)initWithCoder:(NSCoder *)coder{
+    if((self = [super initWithCoder:coder])){
+        [self registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
     }
     return self;
-}
-
--(void)dealloc{
-    if(_acceptFileDrop != nil){
-        [_acceptFileDrop release];
-        _acceptFileDrop = nil;
-    }
-    [super dealloc];
 }
 
 -(NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender{
-    NSArray* fileList = [[sender draggingPasteboard] readObjectsForClasses:@[[NSURL class]] options:nil];
-    if(fileList.count == 1){
-        NSURL* url = [fileList objectAtIndex:0];
-        if(url.isFileURL){
-            return NSDragOperationCopy;
-        }
-    }
-    return NSDragOperationNone;
+    return regularFileURLFromDraggingInfo(sender) ? NSDragOperationCopy : NSDragOperationNone;
 }
 
 -(BOOL)performDragOperation:(id<NSDraggingInfo>)sender{
     if(self.acceptFileDrop){
-        NSArray* fileList = [[sender draggingPasteboard] readObjectsForClasses:@[[NSURL class]] options:nil];
-        if(fileList.count == 1){
-            NSURL* url = [fileList objectAtIndex:0];
-            if(url.isFileURL){
-                return _acceptFileDrop(url);
-            }
+        NSURL *url = regularFileURLFromDraggingInfo(sender);
+        if(url){
+            return self.acceptFileDrop(url);
         }
     }
     return NO;

@@ -15,5 +15,6 @@
 
 @property BOOL flipRight; // YES -rotation right
 @property double duration; // time for animation, default value 2.0
+@property (readonly) BOOL isFlipping; // YES from the start of a flip until the target window is shown
 
 @end

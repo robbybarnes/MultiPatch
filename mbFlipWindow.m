@@ -44,7 +44,7 @@ NSRect RectFromViewToView(NSRect aRect, NSView *fromView, NSView *toView);
 - (NSWindow*) windowForAnimation:(NSRect)aFrame {
     
     OutsideWindow* wnd =  [[OutsideWindow alloc] initWithContentRect:aFrame
-                                                 styleMask:NSBorderlessWindowMask
+                                                 styleMask:NSWindowStyleMaskBorderless
                                                    backing:NSBackingStoreBuffered
                                                      defer:NO];
     [wnd setOpaque:NO];
@@ -126,14 +126,18 @@ NSRect RectFromViewToView(NSRect aRect, NSView *fromView, NSView *toView) {
     return animationGroup;
 }
 
+- (BOOL)isFlipping {
+    return mAnimationWindow != nil;
+}
+
 - (void) animationDidStop:(CAAnimation *)animation finished:(BOOL)flag {
-    if (flag) {
-        [mTargetWindow makeKeyAndOrderFront:nil];
-        [mAnimationWindow orderOut:nil];
-        
-        mTargetWindow = nil; //cleanup
-        mAnimationWindow = nil;
-    }
+    // Finish the same way if the animation was interrupted. Otherwise both windows stay hidden
+    // and every later flip is refused.
+    [mTargetWindow makeKeyAndOrderFront:nil];
+    [mAnimationWindow orderOut:nil];
+
+    mTargetWindow = nil; //cleanup
+    mAnimationWindow = nil;
 }
 
 //------------------------
@@ -141,8 +145,10 @@ NSRect RectFromViewToView(NSRect aRect, NSView *fromView, NSView *toView) {
 // method for flip windows
 
 - (void) flip:(NSWindow *)activeWindow to:(NSWindow *)targetWindow {
-    
-    CGFloat durat = duration * (activeWindow.currentEvent.modifierFlags & NSShiftKeyMask ? 10.0 : 1.0);
+    if (mAnimationWindow != nil || activeWindow.attachedSheet || targetWindow.attachedSheet) {
+        return;
+    }
+    CGFloat durat = duration * (activeWindow.currentEvent.modifierFlags & NSEventModifierFlagShift ? 10.0 : 1.0);
     CGFloat zDistance = 2500.0f;
     
     NSView *activeView = [activeWindow.contentView superview];

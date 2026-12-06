@@ -9,11 +9,7 @@ static mbFlipWindow* _flipper;
 -(void)awakeFromNib{
     [super awakeFromNib];
     _flipper = [mbFlipWindow new];
-}
-
--(void)close{
-    [super close];
-    [[NSApplication sharedApplication] terminate:nil];
+    currentFormat = UNKNOWNPAT;
 }
 
 -(void)makeKeyAndOrderFront:(id)sender{
@@ -27,12 +23,13 @@ static mbFlipWindow* _flipper;
 }
 
 -(void)onOrderFront{
+    __weak typeof(self) weakSelf = self;
     txtRomPath.acceptFileDrop = ^BOOL(NSURL * target) {
-        [self setTargetFile:target];
+        [weakSelf setTargetFile:target];
         return YES;
     };
     txtPatchPath.acceptFileDrop = ^BOOL(NSURL * target) {
-        [self setPatchFile:target];
+        [weakSelf setPatchFile:target];
         return YES;
     };
 }
@@ -41,6 +38,33 @@ static mbFlipWindow* _flipper;
     [super orderOut:sender];
     txtRomPath.acceptFileDrop = nil;
     txtPatchPath.acceptFileDrop = nil;
+}
+
+-(void)updateApplyButton{
+    BOOL ready = currentFormat != UNKNOWNPAT &&
+                 txtPatchPath.stringValue.length > 0 &&
+                 txtRomPath.stringValue.length > 0 &&
+                 txtOutputPath.stringValue.length > 0;
+    [btnApply setEnabled:ready];
+}
+
+- (void)showIfNoMainWindow {
+    if (self.isVisible || wndCreator.isVisible || _flipper.isFlipping) return;
+    [self makeKeyAndOrderFront:nil];
+}
+
+- (void)openPatchURL:(NSURL *)patch {
+    // A patch job or a window flip is in progress. Switching windows now would leave both showing.
+    if (self.attachedSheet || wndCreator.attachedSheet || _flipper.isFlipping) {
+        NSBeep();
+        return;
+    }
+    if (wndCreator.isVisible) {
+        [wndCreator orderOut:nil];
+    }
+    [self setPatchFile:patch];
+    [self makeKeyAndOrderFront:nil];
+    [NSApp activateIgnoringOtherApps:YES];
 }
 
 - (IBAction)btnApply:(id)sender {
@@ -57,16 +81,16 @@ static mbFlipWindow* _flipper;
 -(void)setPatchFile:(NSURL*)patch{
     NSString* selfile = [patch path];
     [txtPatchPath setStringValue:selfile];
-    PatchFormat currentFormat = [MPPatchEngine detectPatchAtPath:selfile];
-    [btnApply setEnabled:currentFormat != UNKNOWNPAT];
+    currentFormat = [MPPatchEngine detectPatchAtPath:selfile];
     // Both BPS encoders produce the same on-disk format.
     [lblPatchFormat setStringValue:currentFormat == BPSDELTA ? @"BPS" : [MPPatchEngine nameForFormat:currentFormat]];
+    [self updateApplyButton];
 }
 
 - (IBAction)btnSelectPatch:(id)sender{
 	NSOpenPanel *fbox = [NSOpenPanel openPanel];
-    [fbox beginSheetModalForWindow:self completionHandler:^(NSInteger result) {
-        if(result == NSOKButton){
+    [fbox beginSheetModalForWindow:self completionHandler:^(NSModalResponse result) {
+        if(result == NSModalResponseOK){
             [self setPatchFile:[[fbox URLs] objectAtIndex:0]];
         }
     }];
@@ -75,13 +99,13 @@ static mbFlipWindow* _flipper;
 -(void)setTargetFile:(NSURL*)target{
     NSString* selfile = [target path];
     [txtRomPath setStringValue:selfile];
-
+    [self updateApplyButton];
 }
 
 - (IBAction)btnSelectOriginal:(id)sender {
     NSOpenPanel *fbox = [NSOpenPanel openPanel];
-    [fbox beginSheetModalForWindow:self completionHandler:^(NSInteger result) {
-        if(result == NSOKButton){
+    [fbox beginSheetModalForWindow:self completionHandler:^(NSModalResponse result) {
+        if(result == NSModalResponseOK){
             [self setTargetFile:[[fbox URLs] objectAtIndex:0]];
         }
     }];
@@ -102,10 +126,11 @@ static mbFlipWindow* _flipper;
         fbox.nameFieldStringValue = suggestion;
         fbox.directoryURL = [NSURL fileURLWithPath:source.stringByDeletingLastPathComponent isDirectory:YES];
     }
-    [fbox beginSheetModalForWindow:self completionHandler:^(NSInteger result) {
-        if(result == NSOKButton){
+    [fbox beginSheetModalForWindow:self completionHandler:^(NSModalResponse result) {
+        if(result == NSModalResponseOK){
             NSString* selfile = [[fbox URL] path];
-            [txtOutputPath setStringValue:selfile];
+            [self->txtOutputPath setStringValue:selfile];
+            [self updateApplyButton];
         }
     }];
 }
