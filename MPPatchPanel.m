@@ -1,5 +1,16 @@
 #import "MPPatchPanel.h"
 
+// Main thread only. Quitting while a codec runs would skip its cleanup and leave a partial
+// staging folder beside the destination.
+static NSUInteger activeOperations;
+static BOOL terminationPending;
+
+BOOL MPPatchDeferTerminationUntilIdle(void) {
+    if (activeOperations == 0) return NO;
+    terminationPending = YES;
+    return YES;
+}
+
 @implementation NSWindow (MPPatchPanel)
 - (void)runPatchWithPanel:(NSPanel *)panel progress:(NSProgressIndicator *)progress
                    status:(NSTextField *)status message:(NSString *)message
@@ -9,6 +20,9 @@
     status.stringValue = message;
     [self beginSheet:panel completionHandler:nil];
     [progress startAnimation:self];
+    activeOperations++;
+    // Keeps macOS from terminating the app automatically or suddenly while the codec runs.
+    id<NSObject> activity = [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiated reason:message];
 
     // The legacy PPF codec shares file handles. Run only one codec operation at a time.
     static dispatch_queue_t queue;
@@ -18,6 +32,13 @@
         @autoreleasepool {
             MPPatchResult *result = work();
             dispatch_async(dispatch_get_main_queue(), ^{
+                [NSProcessInfo.processInfo endActivity:activity];
+                activeOperations--;
+                if (terminationPending && activeOperations == 0) {
+                    // The user already chose to quit. The output is published or cleaned up.
+                    [NSApp replyToApplicationShouldTerminate:YES];
+                    return;
+                }
                 [progress stopAnimation:self];
                 [self endSheet:panel];
                 NSAlert *alert = [[NSAlert alloc] init];

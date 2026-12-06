@@ -7,6 +7,7 @@
 
 #import "MultiPatchController.h"
 #import "MPSettings.h"
+#import "MPPatchPanel.h"
 #import <Sparkle/Sparkle.h>
 
 @implementation MultiPatchController
@@ -18,6 +19,10 @@
     //User goes into preferences and disables the check and applies patch again.
     //User gets a file that might work, but might not, since their input was wrong.
     MPSettings.IgnoreChecksum = NO;
+}
+
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
+    return MPPatchDeferTerminationUntilIdle() ? NSTerminateLater : NSTerminateNow;
 }
 
 - (IBAction)showPreferences:(id)sender {
