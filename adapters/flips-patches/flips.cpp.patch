@@ -1,0 +1,14 @@
+--- flips.cpp
++++ flips.cpp
+@@ -208 +208,2 @@
+-	out.ptr = (uint8_t*)malloc(out.len + sizeof(WCHAR));
++	out.ptr = (uint8_t*)malloc(out.len + sizeof(WCHAR));
++	if (!out.ptr) { out.len = 0; return out; }
+@@ -792 +793,2 @@
+-		errinf=bpserrors[bps_apply(patchmem, inrom, &outrom, &manifest, !verifyinput)];
++		errinf=bpserrors[bps_apply(patchmem, inrom, &outrom,
++			!manifestinfo || manifestinfo->use ? &manifest : NULL, !verifyinput)];
+@@ -874 +876,2 @@
+-	}
++	}
++	free(manifest.ptr);

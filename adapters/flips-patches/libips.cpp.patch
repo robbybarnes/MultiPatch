@@ -1,0 +1,15 @@
+--- libips.cpp
++++ libips.cpp
+@@ -130 +130 @@
+-			if (!anychanges && size && (out->ptr[offset] != b || memcmp(out->ptr + offset, out->ptr + offset, size - 1)))
++			if (!anychanges && size && (out->ptr[offset] != b || memcmp(out->ptr + offset, out->ptr + offset + 1, size - 1)))
+@@ -224 +224 @@
+-		while (offset < sourcelen && (offset < sourcelen ? source[offset] : 0) == target[offset])
++		while (offset < targetlen && offset < sourcelen && source[offset] == target[offset])
+@@ -234 +234,2 @@
+-			if (thisbyte < sourcelen && (thisbyte < sourcelen ? source[thisbyte] : 0) == target[thisbyte])
++			if (thisbyte >= targetlen) { thislen += consecutiveunchanged; break; }
++			if (thisbyte < sourcelen && source[thisbyte] == target[thisbyte])
+@@ -305 +306 @@
+-				   (byteshere > 8 && !memcmp(&target[offset +stopat + byteshere], //rle-worthy before another rle-worthy
++				   (byteshere > 8 && offset + stopat + byteshere + 9 <= targetlen && !memcmp(&target[offset +stopat + byteshere], //rle-worthy before another rle-worthy

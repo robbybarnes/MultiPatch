@@ -3,12 +3,13 @@
 //  MultiPatch
 //
 //  Bounds-checked pre-validation for BPS and UPS patch streams before passing
-//  them to the unmodified upstream Flips submodule.
+//  them to Flips.
 //
 
 #ifndef MPFlipsValidate_h
 #define MPFlipsValidate_h
 
+#include "MPFlipsLimits.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -24,11 +25,6 @@ enum MPFlipsValidationResult {
     MPFlipsBroken,
     MPFlipsTooBig,
 };
-
-// Flips materializes the full output in RAM via unchecked malloc(outlen).
-// Cap output size so a crafted header cannot trigger a NULL-deref crash or OOM kill.
-static const size_t MPFlipsMaxOutputBytes = 1ULL << 30;  // 1 GiB
-static const size_t MPFlipsMaxPatchBytes = 256ULL << 20; // 256 MiB
 
 static inline bool mp_flips_read_all(const char *path, uint8_t **outBuf, size_t *outLen,
                                      MPFlipsValidationResult *outStatus) {
@@ -95,52 +91,66 @@ static inline bool mp_flips_decode_varint(const uint8_t *&ptr, const uint8_t *en
     return false;
 }
 
+static inline MPFlipsValidationResult MPValidateBPSBytes(const uint8_t *buf, size_t len) {
+    if (len > MPFlipsMaxPatchBytes) return MPFlipsTooBig;
+    if (len < 4 + 3 + 12 || memcmp(buf, "BPS1", 4) != 0) return MPFlipsBroken;
+
+    const uint8_t *ptr = buf + 4;
+    const uint8_t *end = buf + len - 12;
+    size_t inlen = 0, outlen = 0, metalen = 0;
+    if (!mp_flips_decode_varint(ptr, end, inlen) ||
+        !mp_flips_decode_varint(ptr, end, outlen) ||
+        !mp_flips_decode_varint(ptr, end, metalen)) {
+        return MPFlipsBroken;
+    }
+    if (outlen > MPFlipsMaxOutputBytes) {
+        return MPFlipsTooBig;
+    }
+    if (metalen > (size_t)(end - ptr)) return MPFlipsBroken;
+    ptr += metalen;
+
+    size_t outpos = 0, sourceCopy = 0, targetCopy = 0;
+    while (ptr < end) {
+        size_t instr = 0;
+        if (!mp_flips_decode_varint(ptr, end, instr)) return MPFlipsBroken;
+        size_t count = (instr >> 2) + 1;
+        int action = (int)(instr & 3);
+        if (count > outlen - outpos) return MPFlipsBroken;
+        if (action == 0) { // SourceRead
+            if (outpos > inlen || count > inlen - outpos) return MPFlipsBroken;
+        } else if (action == 1) { // TargetRead
+            if (count > (size_t)(end - ptr)) return MPFlipsBroken;
+            ptr += count;
+        } else if (action == 2 || action == 3) { // SourceCopy / TargetCopy
+            size_t dist = 0;
+            if (!mp_flips_decode_varint(ptr, end, dist)) return MPFlipsBroken;
+            size_t &position = action == 2 ? sourceCopy : targetCopy;
+            size_t delta = dist >> 1;
+            if (dist & 1) {
+                if (delta > position) return MPFlipsBroken;
+                position -= delta;
+            } else {
+                if (delta > SIZE_MAX - position) return MPFlipsBroken;
+                position += delta;
+            }
+            // TargetCopy may overlap bytes just generated, but must start in the existing output.
+            if (action == 2 && (position > inlen || count > inlen - position)) return MPFlipsBroken;
+            if (action == 3 && position >= outpos) return MPFlipsBroken;
+            position += count;
+        }
+        outpos += count;
+    }
+    if (ptr != end || outpos != outlen) return MPFlipsBroken;
+    return MPFlipsValid;
+}
+
 static inline MPFlipsValidationResult MPValidateBPSPatch(const char *patchPath) {
     uint8_t *buf = NULL;
     size_t len = 0;
     MPFlipsValidationResult status = MPFlipsValid;
     if (!mp_flips_read_all(patchPath, &buf, &len, &status)) return status;
 
-    status = MPFlipsBroken;
-    if (len < 4 + 3 + 12 || memcmp(buf, "BPS1", 4) != 0) goto done;
-
-    {
-        const uint8_t *ptr = buf + 4;
-        const uint8_t *end = buf + len - 12;
-        size_t inlen = 0, outlen = 0, metalen = 0;
-        if (!mp_flips_decode_varint(ptr, end, inlen) ||
-            !mp_flips_decode_varint(ptr, end, outlen) ||
-            !mp_flips_decode_varint(ptr, end, metalen)) {
-            goto done;
-        }
-        if (outlen > MPFlipsMaxOutputBytes) {
-            status = MPFlipsTooBig;
-            goto done;
-        }
-        if (metalen > (size_t)(end - ptr)) goto done;
-        ptr += metalen;
-
-        size_t outpos = 0;
-        while (ptr < end) {
-            size_t instr = 0;
-            if (!mp_flips_decode_varint(ptr, end, instr)) goto done;
-            size_t count = (instr >> 2) + 1;
-            int action = (int)(instr & 3);
-            if (count > outlen - outpos) goto done;
-            if (action == 1) { // TargetRead
-                if (count > (size_t)(end - ptr)) goto done;
-                ptr += count;
-            } else if (action == 2 || action == 3) { // SourceCopy / TargetCopy
-                size_t dist = 0;
-                if (!mp_flips_decode_varint(ptr, end, dist)) goto done;
-            }
-            outpos += count;
-        }
-        if (ptr != end || outpos != outlen) goto done;
-        status = MPFlipsValid;
-    }
-
-done:
+    status = MPValidateBPSBytes(buf, len);
     free(buf);
     return status;
 }

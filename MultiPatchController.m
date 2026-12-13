@@ -1,33 +1,25 @@
-//
-//  MultiPatchController.m
-//  MultiPatcher
-//
-//  Created by Paul Kratt on 12/1/18.
-//
-
 #import "MultiPatchController.h"
-#import "MPSettings.h"
-#import "MPPatchPanel.h"
 #import "MPPatchWindow.h"
+#import "MPPatchPanel.h"
 
-@implementation MultiPatchController
+@implementation MultiPatchController {
+    MPPatchWindow *_window;
+}
 
--(void)applicationDidFinishLaunching:(NSNotification *)notification{
-    //Hard-coded to off at startup, to force the user to realize that the output will probably be invalid.
-    //Desired workflow:
-    //User tries patching, program notifies them that their input file is wrong.
-    //User goes into preferences and disables the check and applies patch again.
-    //User gets a file that might work, but might not, since their input was wrong.
-    MPSettings.IgnoreChecksum = NO;
+- (void)applicationWillFinishLaunching:(NSNotification *)notification {
+    _window = [MPPatchWindow new];
+}
+
+- (void)applicationDidFinishLaunching:(NSNotification *)notification {
+    [_window makeKeyAndOrderFront:nil];
 }
 
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender {
     return YES;
 }
 
-// Closing a main window while Settings is open leaves the app running with no way back to it.
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)flag {
-    [self.wndApply showIfNoMainWindow];
+    [_window makeKeyAndOrderFront:nil];
     return YES;
 }
 
@@ -37,22 +29,14 @@
 
 - (void)application:(NSApplication *)application openURLs:(NSArray<NSURL *> *)urls {
     for (NSURL *url in urls) {
-        if (!url.isFileURL) continue;
-        NSNumber *isDirectory = nil;
-        if ([url getResourceValue:&isDirectory forKey:NSURLIsDirectoryKey error:nil] && isDirectory.boolValue) {
-            continue;
+        NSNumber *regular = nil;
+        if (url.isFileURL && [url getResourceValue:&regular forKey:NSURLIsRegularFileKey error:nil] && regular.boolValue) {
+            [_window openPatchURL:url];
+            break;
         }
-        [self.wndApply openPatchURL:url];
-        break;
     }
 }
 
-- (IBAction)showPreferences:(id)sender {
-    _chkIgnoreChecksum.state = MPSettings.IgnoreChecksum ? NSControlStateValueOn : NSControlStateValueOff;
-    [_wndPreferences makeKeyAndOrderFront:self];
-}
-
-- (IBAction)chkIgnoreChecksum_Changed:(id)sender {
-    MPSettings.IgnoreChecksum = (_chkIgnoreChecksum.state == NSControlStateValueOn);
-}
+- (IBAction)openPatch:(id)sender { [_window openPatch:sender]; }
+- (IBAction)showPreferences:(id)sender { [_window showPreferences:sender]; }
 @end

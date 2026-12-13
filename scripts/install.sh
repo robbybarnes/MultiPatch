@@ -21,10 +21,12 @@ while [[ $# -gt 0 ]]; do
             shift
             ;;
         --cli-dir)
+            if [[ -z "${2:-}" ]]; then echo "--cli-dir requires a directory" >&2; exit 1; fi
             cli_dir="$2"
             shift 2
             ;;
         --app-dir)
+            if [[ -z "${2:-}" ]]; then echo "--app-dir requires a directory" >&2; exit 1; fi
             app_dir="$2"
             shift 2
             ;;
@@ -49,26 +51,30 @@ products="$(cd "$derived_data" && pwd)/Build/Products/Release"
 # Copy and sign beside the destination, then swap. A failure leaves the current install untouched.
 mkdir -p "$app_dir"
 stage=$(mktemp -d "$app_dir/.MultiPatch-install.XXXXXX")
-trap 'rm -rf "$stage"' EXIT
+cli_stage=""
+cleanup() {
+    rm -rf "$stage"
+    if [[ -n "$cli_stage" ]]; then rm -rf "$cli_stage"; fi
+}
+trap cleanup EXIT
 ditto "$products/MultiPatch.app" "$stage/MultiPatch.app"
 codesign --force --options runtime --sign - "$stage/MultiPatch.app"
 codesign --verify --strict "$stage/MultiPatch.app"
 
-osascript -e 'tell application id "com.robbybarnes.MultiPatch" to quit' >/dev/null 2>&1 || true
-
-target_app="$app_dir/MultiPatch.app"
-if [[ -e "$target_app" || -L "$target_app" ]]; then
-    backup="/tmp/MultiPatch-backup-$(date +%Y%m%d-%H%M%S).app"
-    mv "$target_app" "$backup"
-    echo "Backed up previous app to $backup"
-fi
-mv "$stage/MultiPatch.app" "$target_app"
-echo "Installed $target_app"
-
+cli_product=""
 if [[ -n "$cli_dir" ]]; then
     mkdir -p "$cli_dir"
-    install -m 0755 "$products/cmdMultiPatch" "$stage/cmdMultiPatch"
-    codesign --force --options runtime --sign - "$stage/cmdMultiPatch"
-    mv -f "$stage/cmdMultiPatch" "$cli_dir/cmdMultiPatch"
-    echo "Installed $cli_dir/cmdMultiPatch"
+    cli_stage=$(mktemp -d "$cli_dir/.MultiPatch-install.XXXXXX")
+    cli_product="$cli_stage/cmdMultiPatch"
+    install -m 0755 "$products/cmdMultiPatch" "$cli_product"
+    codesign --force --options runtime --sign - "$cli_product"
+    codesign --verify --strict "$cli_product"
 fi
+
+target_app="$app_dir/MultiPatch.app"
+if [[ -d "$target_app" ]]; then
+    osascript -e 'if application id "com.robbybarnes.MultiPatch" is running then tell application id "com.robbybarnes.MultiPatch" to quit' >/dev/null 2>&1 || true
+fi
+scripts/replace-install.sh "$stage/MultiPatch.app" "$target_app" "$cli_product" "$cli_dir/cmdMultiPatch"
+echo "Installed $target_app"
+if [[ -n "$cli_dir" ]]; then echo "Installed $cli_dir/cmdMultiPatch"; fi

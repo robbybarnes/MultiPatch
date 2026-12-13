@@ -84,6 +84,122 @@ class PatchTests(unittest.TestCase):
                 self.cli("--create", self.source, self.modified, patch, success=False)
                 self.assertFalse(patch.exists())
 
+    def test_size_limits_before_reading_inputs(self):
+        for fmt, path, size in (("ips", self.source, 1 << 32), ("ips", self.modified, (1 << 24) + 1),
+                                ("bps", self.modified, (1 << 30) + 1),
+                                ("bps-linear", self.modified, (1 << 30) + 1)):
+            with self.subTest(fmt=fmt, size=size):
+                self.source.write_bytes(b"abc")
+                self.modified.write_bytes(b"abcd")
+                with path.open("rb+") as file:
+                    file.truncate(size)
+                self.output.write_bytes(b"keep")
+                result = self.cli("--create", "--format", fmt, self.source, self.modified, self.output,
+                                  success=False)
+                self.assertIn(b"XDelta", result.stderr)
+                self.assertEqual(self.output.read_bytes(), b"keep")
+
+    @unittest.skipUnless(os.getenv("MP_LARGE_TESTS") == "1", "set MP_LARGE_TESTS=1 for the 256 MiB case")
+    def test_large_linear_patch_limit(self):
+        self.source.write_bytes(b"example")
+        block = bytes(range(256)) * 4096
+        with self.modified.open("wb") as output:
+            for _ in range(256):
+                output.write(block)
+        self.output.write_bytes(b"previous patch")
+        result = self.cli("--create", "--format", "bps-linear", self.source, self.modified, self.output,
+                          success=False)
+        self.assertIn(b"XDelta", result.stderr)
+        self.assertEqual(self.output.read_bytes(), b"previous patch")
+
+    def test_valid_ppf_description_trailer(self):
+        patch = self.dir / "edit.ppf"
+        self.cli("--create", self.source, self.modified, patch)
+        with patch.open("ab") as file:
+            file.write(b"@BEGIN_FILE_ID.DIZhello@END_FILE_ID.DIZ" + struct.pack("<H", 5))
+        self.cli("--apply", patch, self.source, self.output)
+        self.assertEqual(self.output.read_bytes(), self.modified.read_bytes())
+
+    def test_bps_embedded_description(self):
+        self.source.write_bytes(b"abc")
+        description = b"Demo patch"
+        body = (b"BPS1" + bytes([0x83, 0x83, 0x80 + len(description)]) + description +
+                bytes([0x84, 0x81]) + b"C" + crc(b"abc") + crc(b"abC"))
+        patch = self.dir / "metadata.bps"
+        patch.write_bytes(body + crc(body))
+        self.cli("--apply", patch, self.source, self.output)
+        self.assertEqual(self.output.read_bytes(), b"abC")
+        self.assertEqual(list(self.dir.glob("*.xml")), [])
+
+    def test_ppf_description_marker_in_payload(self):
+        patch = self.dir / "edit.ppf"
+        for data in (b"directory/file_id".ljust(21, b" ") + b".DIZ\0\0", b".DIZ12",
+                     b"@BEGIN_FILE_ID.DIZhello@END_FILE_ID.DIZ\x05\x00"):
+            with self.subTest(data=data):
+                self.source.write_bytes(b"\xff" * len(data))
+                self.modified.write_bytes(data)
+                self.cli("--create", self.source, self.modified, patch)
+                self.cli("--apply", patch, self.source, self.output)
+                self.assertEqual(self.output.read_bytes(), data)
+
+    def test_unif_bank_resize_is_not_silently_truncated(self):
+        def bank(name, data):
+            return name + struct.pack("<I", len(data)) + data
+        header = b"UNIF".ljust(32, bytes(1))
+        patch = self.dir / "resize.rup"
+        hashes = hashlib.md5(b"abcd").digest() + hashlib.md5(b"Abc").digest()
+        patch.write_bytes(b"NINJA2".ljust(2048, bytes(1)) +
+                          bytes([1, 0, 1, 1, 4, 1, 3]) + hashes +
+                          b"M" + bytes([1, 1, ord("d") ^ 255, 2, 0, 1, 1, 32, 0]))
+        for banks in (bank(b"PRG0", b"abc") + bank(b"CHR0", b"d"), bank(b"PRG0", b"Abc")):
+            self.source.write_bytes(header + banks)
+            self.output.write_bytes(b"keep")
+            self.cli("--apply", patch, self.source, self.output, success=False)
+            self.assertEqual(self.output.read_bytes(), b"keep")
+        patch.write_bytes(apply_only_fixture("rup")[:2050] + b"\x01" + apply_only_fixture("rup")[2051:])
+        self.source.write_bytes(header + bank(b"PRG0", b"a") + bank(b"CHR0", b"bc"))
+        self.cli("--apply", patch, self.source, self.output)
+        self.cli("--apply", patch, self.output, self.modified)
+        self.assertEqual(self.source.read_bytes(), self.modified.read_bytes())
+
+    def test_bps_empty_truncated_and_final_runs(self):
+        patch = self.dir / "edit.bps"
+        data = bytes(range(256)) * 128
+        for fmt in ("bps", "bps-linear"):
+            for src, dst in [(data, data[:-1] + b"\0"), (b"abc", b""), (b"", b""),
+                             (b"abc", b"ab"), (b"", b"x"), (b"a", b"z" * 63),
+                             (b"xy", b"abc" + b"xy" * 70 + b"x")]:
+                with self.subTest(fmt=fmt, sizes=(len(src), len(dst))):
+                    self.source.write_bytes(src)
+                    self.modified.write_bytes(dst)
+                    made = self.cli("--create", "--format", fmt, self.source, self.modified, patch)
+                    if src != dst:
+                        self.assertNotIn(b"identical", made.stderr)
+                    self.cli("--apply", patch, self.source, self.output)
+                    self.assertEqual(self.output.read_bytes(), dst)
+
+    def test_bps_copier_header_changes_warn(self):
+        payload = bytes(range(256)) * 128
+        source, modified = self.dir / "old.sfc", self.dir / "new.smc"
+        for fmt in ("bps", "bps-linear"):
+            for before, after in ((b"", b"H"*512), (b"H"*512, b"J"*512),
+                                  (b"H"*512, b""), (b"H"*512, b"H"*512)):
+                source.write_bytes(before + payload)
+                modified.write_bytes(after + b"x" + payload[1:])
+                patch = self.dir / "edit.bps"
+                made = self.cli("--create", "--format", fmt, source, modified, patch)
+                self.assertEqual(b"header" in made.stderr.lower(), before != after)
+                self.cli("--apply", patch, source, self.output)
+                self.assertEqual(self.output.read_bytes(), before + b"x" + payload[1:])
+
+    def test_ips_fill_changes_later_bytes(self):
+        self.source.write_bytes(b"AAAABBBBAAAA")
+        patch = self.dir / "fill.ips"
+        patch.write_bytes(b"PATCH" + bytes([0, 0, 0, 0, 0, 0, 12, 65]) + b"EOF")
+        result = self.cli("--apply", patch, self.source, self.output)
+        self.assertEqual(self.output.read_bytes(), b"A"*12)
+        self.assertNotIn(b"did nothing", result.stderr)
+
     def test_round_trips(self):
         for ext in ("ips", "bps", "ppf", "delta", "bsdiff"):
             with self.subTest(ext=ext):

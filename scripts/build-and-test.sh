@@ -19,9 +19,26 @@ if [[ -z "$xz_include" || ! -f "$xz_include/lzma.h" ]]; then
     exit 1
 fi
 products="$derived_data/Build/Products"
+# Retain the complete build output. Also split out unique dependency diagnostics for CI.
+dependency_log="$derived_data/dependency-warnings.txt"
+app_log="$derived_data/application-warnings.txt"
+: > "$dependency_log"
+: > "$app_log"
 xcodebuild -project MultiPatch.xcodeproj -alltargets -configuration Release \
     ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO XZ_INCLUDE_DIR="$xz_include" \
-    SYMROOT="$products" OBJROOT="$derived_data/Build/Intermediates.noindex" CODE_SIGNING_ALLOWED=NO build
+    SYMROOT="$products" OBJROOT="$derived_data/Build/Intermediates.noindex" CODE_SIGNING_ALLOWED=NO build 2>&1 |
+    awk -v deps="$dependency_log" -v app="$app_log" '
+        { print }
+        /: warning: / {
+            # Each target compiles its own copy of the same patched source.
+            key = $0
+            sub(/^.*\/DerivedSources\//, "DerivedSources/", key)
+            if (seen[key]++) next
+            if ($0 ~ /\/(flips|xdelta)\/|\/DerivedSources\/(flips|libbps|libips)\.cpp:/) print > deps
+            else print > app
+        }'
+echo "Unique compiler warnings in this build"
+wc -l "$app_log" "$dependency_log"
 for binary in "$products/Release/cmdMultiPatch" "$products/Release/MultiPatch.app/Contents/MacOS/MultiPatch"; do
     xcrun lipo "$binary" -verify_arch arm64
     xcrun lipo "$binary" -verify_arch x86_64
@@ -32,3 +49,5 @@ for binary in "$products/Release/cmdMultiPatch" "$products/Release/MultiPatch.ap
     fi
 done
 python3 tests/test_cli.py "$products/Release/cmdMultiPatch"
+bash tests/test_app.sh "$derived_data"
+bash tests/test_install.sh

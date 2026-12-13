@@ -21,6 +21,7 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include "ppf3.h"
+#include "MPProgress.h"
 
 #if defined(__APPLE__) || defined (MACOSX)
 
@@ -184,6 +185,7 @@ static int ApplyPPF1Patch(FILE *ppf, FILE *bin){
     
     printf("Patching... "); fflush(stdout);
 #endif
+    __off64_t patchSize = count;
     count-=56;
     seekpos=56;
 #ifndef NO_PRINTF
@@ -191,7 +193,9 @@ static int ApplyPPF1Patch(FILE *ppf, FILE *bin){
 #endif
     
     // A truncated or inconsistent patch must fail instead of looping or applying part of itself.
+    unsigned records = 0;
     while(count>0){
+        if ((records++ % 256) == 0 && !MPReportProgress(patchSize - count, patchSize)) return PPFERROR_WRITE_FAILED;
         if(fseeko64(ppf, seekpos, SEEK_SET) || fread(&pos, 1, 4, ppf)!=4 || fread(&anz, 1, 1, ppf)!=1) return PPFERROR_PATCH_CORRUPT;
         Endian32_Swap (pos);			// <Hu Kares> little to big endian
         if((__off64_t)pos > binSize + PPF_MAX_GROWTH || count<5+anz || fread(ppfmem, 1, anz, ppf)!=anz) return PPFERROR_PATCH_CORRUPT;
@@ -279,11 +283,15 @@ static int ApplyPPF2Patch(FILE *ppf, FILE *bin){
     printf("Patching... "); fflush(stdout);
 #endif
     seekpos=1084;
-    count=patchSize - 1084 - dizBytes;
+    count=patchSize - 1084;
     if(count < 0) return PPFERROR_PATCH_CORRUPT;
     
     // A truncated or inconsistent patch must fail instead of looping or applying part of itself.
+    unsigned records = 0;
     while(count>0){
+        if ((records++ % 256) == 0 && !MPReportProgress(patchSize - count, patchSize)) return PPFERROR_WRITE_FAILED;
+        // A trailer is only a trailer at a record boundary. Its bytes may also occur in a payload.
+        if(count == dizBytes) return 0;
         if(fseeko64(ppf, seekpos, SEEK_SET) || fread(&pos, 1, 4, ppf)!=4 || fread(&anz, 1, 1, ppf)!=1) return PPFERROR_PATCH_CORRUPT;
         Endian32_Swap (pos);			// <Hu Kares> little to big endian
         if((__off64_t)pos > binlen + PPF_MAX_GROWTH || count<5+anz || fread(ppfmem, 1, anz, ppf)!=anz) return PPFERROR_PATCH_CORRUPT;
@@ -337,7 +345,7 @@ static int ApplyPPF3Patch(FILE *ppf, FILE *bin, char mode){
     }
     
     seekpos = blockcheck ? 1084 : 60;
-    count = patchSize - seekpos - dizBytes;
+    count = patchSize - seekpos;
     if(count < 0) return PPFERROR_PATCH_CORRUPT;
 
     if(blockcheck){
@@ -366,7 +374,11 @@ static int ApplyPPF3Patch(FILE *ppf, FILE *bin, char mode){
 #endif
     if(fseeko64(ppf, seekpos, SEEK_SET)) return PPFERROR_PATCH_CORRUPT;
     // A truncated or inconsistent patch must fail instead of looping or applying part of itself.
+    unsigned records = 0;
     while(count>0){
+        if ((records++ % 256) == 0 && !MPReportProgress(patchSize - count, patchSize)) return PPFERROR_WRITE_FAILED;
+        // A trailer is only a trailer at a record boundary. Its bytes may also occur in a payload.
+        if(count == dizBytes) return 0;
         __off64_t record;
         if(fread(&offset, 1, 8, ppf)!=8 || fread(&anz, 1, 1, ppf)!=1) return PPFERROR_PATCH_CORRUPT;
         Endian64_Swap(offset);			// <Hu Kares> little to big endian
@@ -397,37 +409,22 @@ static int ApplyPPF3Patch(FILE *ppf, FILE *bin, char mode){
 // Parses optional File_Id.diz trailer of a PPF2.0 / PPF3.0 patch.
 // Sets *dizBytes to the total trailer size (0 if absent). Returns -1 if malformed.
 static int ParseFileId(FILE *ppf, int ppfver, __off64_t patchSize, __off64_t *dizBytes){
-    char buffer2[3073];
-    uint32_t idmagic = 0;
-    int lenidx = (ppfver == 2) ? 4 : 2;
+    const char begin[] = "@BEGIN_FILE_ID.DIZ", end[] = "@END_FILE_ID.DIZ";
+    const int lenidx = (ppfver == 2) ? 4 : 2;
+    const size_t prefix = sizeof(begin) - 1, suffix = sizeof(end) - 1;
+    unsigned char trailer[sizeof(end) - 1 + 4];
     *dizBytes = 0;
-    
-    if(patchSize < (__off64_t)(lenidx + 4)) return 0;
-    if(fseeko64(ppf, patchSize - (lenidx + 4), SEEK_SET) || fread(&idmagic, 1, 4, ppf) != 4) return -1;
-    Endian32_Swap (idmagic);			// <Hu Kares> little to big endian
-    if(idmagic!='ZID.'){
-        return 0;
-    }
+    if (patchSize < (__off64_t)(prefix + suffix + lenidx)) return 0;
+    if (fseeko64(ppf, -(__off64_t)(suffix + lenidx), SEEK_END) ||
+        fread(trailer, 1, suffix + lenidx, ppf) != suffix + lenidx) return -1;
+    if (memcmp(trailer, end, suffix)) return 0;
     uint32_t idlen = 0;
-    if(fseeko64(ppf, patchSize - lenidx, SEEK_SET)) return -1;
-    if(ppfver == 2){
-        if(fread(&idlen, 1, 4, ppf) != 4) return -1;
-        Endian32_Swap (idlen);
-    } else {
-        uint16_t idlen16 = 0;
-        if(fread(&idlen16, 1, 2, ppf) != 2) return -1;
-        Endian16_Swap (idlen16);
-        idlen = idlen16;
-    }
-    // Trailer is "@BEGIN_FILE_ID.DIZ" (18) + body (idlen) + "@END_FILE_ID.DIZ" (16) + length (lenidx).
-    __off64_t total = (__off64_t)idlen + 34 + lenidx;
-    if(idlen > 3072 || total > patchSize) return -1;
-    if(fseeko64(ppf, patchSize - (lenidx + 16 + (__off64_t)idlen), SEEK_SET) ||
-       fread(buffer2, 1, idlen, ppf) != idlen) return -1;
-    buffer2[idlen] = 0;
-#ifndef NO_PRINTF
-    printf("available\n%s\n",buffer2);
-#endif
+    for (int i = lenidx - 1; i >= 0; --i) idlen = (idlen << 8) | trailer[suffix + i];
+    __off64_t total = prefix + idlen + suffix + lenidx;
+    if (idlen > 3072 || total > patchSize) return 0;
+    char marker[sizeof(begin) - 1];
+    if (fseeko64(ppf, patchSize - total, SEEK_SET) || fread(marker, 1, prefix, ppf) != prefix) return -1;
+    if (memcmp(marker, begin, prefix)) return 0;
     *dizBytes = total;
     return 0;
 }

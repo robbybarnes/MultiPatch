@@ -31,6 +31,7 @@ __FBSDID("$FreeBSD: src/usr.bin/bsdiff/bsdiff/bsdiff.c,v 1.1 2005/08/06 01:59:05
 #include <sys/types.h>
 
 #include <bzlib.h>
+#include "MPProgress.h"
 #include <err.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -104,7 +105,7 @@ static void split(off_t *I,off_t *V,off_t start,off_t len,off_t h)
 	if(start+len>kk) split(I,V,kk,start+len-kk,h);
 }
 
-static void qsufsort(off_t *I,off_t *V,u_char *old,off_t oldsize)
+static bool qsufsort(off_t *I,off_t *V,u_char *old,off_t oldsize)
 {
 	off_t buckets[256];
 	off_t i,h,len;
@@ -123,6 +124,7 @@ static void qsufsort(off_t *I,off_t *V,u_char *old,off_t oldsize)
 	I[0]=-1;
 
 	for(h=1;I[0]!=-(oldsize+1);h+=h) {
+		if (!MPReportProgress(0, 0)) return false;
 		len=0;
 		for(i=0;i<oldsize+1;) {
 			if(I[i]<0) {
@@ -140,6 +142,7 @@ static void qsufsort(off_t *I,off_t *V,u_char *old,off_t oldsize)
 	};
 
 	for(i=0;i<oldsize+1;i++) I[V[i]]=i;
+	return true;
 }
 
 static off_t matchlen(u_char *old,off_t oldsize,u_char *new,off_t newsize)
@@ -260,7 +263,7 @@ int bsdiff_perform(char* oldfile, char* newfile, char* patchfile)
 		goto done;
 	}
 
-	qsufsort(I, V, old, oldsize);
+	if (!qsufsort(I, V, old, oldsize)) goto done;
 
 	free(V);
 	V = NULL;
@@ -312,9 +315,11 @@ int bsdiff_perform(char* oldfile, char* newfile, char* patchfile)
 	scan = 0; len = 0;
 	lastscan = 0; lastpos = 0; lastoffset = 0;
 	while (scan < newsize) {
+		if (!MPReportProgress(scan, newsize)) goto done;
 		oldscore = 0;
 
 		for (scsc = scan += len; scan < newsize; scan++) {
+			if ((scan & 65535) == 0 && !MPReportProgress(scan, newsize)) goto done;
 			len = search(I, old, oldsize, new + scan, newsize - scan,
 					0, oldsize, &pos);
 

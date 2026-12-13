@@ -21,4 +21,5 @@ static const int RUP_BAD_PATCH = -4; //Wrong control code.
 static const int RUP_IO_ERROR = -5; //Reading or writing the file being patched failed.
 static const int RUP_WRONG_TARGET = -6; //The file is not a valid ROM of the type the patch names.
 
+static const int RUP_UNIF_RESIZE = -7;
 #endif /* librup_h */

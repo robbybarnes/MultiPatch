@@ -1,19 +1,16 @@
-//
-//  MPPatchResult.h
-//  MultiPatcher
-//
-//  Created by Paul Kratt on 11/26/18.
-//
-
 #import <Foundation/Foundation.h>
 
-NS_ASSUME_NONNULL_BEGIN
+typedef NS_ENUM(NSInteger, MPPatchStatus) {
+    MPPatchSuccess, MPPatchWarning, MPPatchFailure, MPPatchCancelled
+};
 
 @interface MPPatchResult : NSObject
-+(MPPatchResult*)newMessage:(NSString*)message isWarning:(BOOL)warning;
-@property BOOL IsWarning;
-@property (copy) NSString* Message;
-
++ (instancetype)newMessage:(NSString *)message isWarning:(BOOL)warning;
++ (instancetype)success;
++ (instancetype)cancelled;
+@property (readonly) MPPatchStatus status;
+@property (readonly) BOOL IsWarning;
+@property (readonly) BOOL published;
+@property (readonly, copy) NSString *Message;
+@property (copy) NSString *verification;
 @end
-
-NS_ASSUME_NONNULL_END

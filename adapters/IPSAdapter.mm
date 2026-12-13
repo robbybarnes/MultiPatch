@@ -31,6 +31,12 @@
 }
 
 +(MPPatchResult*)CreatePatch:(NSString*)orig withMod:(NSString*)modify andCreate:(NSString*)output{
+    struct stat original, modified;
+    if (stat(orig.fileSystemRepresentation, &original) || stat(modify.fileSystemRepresentation, &modified))
+        return [MPPatchResult newMessage:@"Could not read the IPS input files." isWarning:NO];
+    if (original.st_size > UINT32_MAX || modified.st_size > (1 << 24) ||
+        (modified.st_size == (1 << 24) && original.st_size > modified.st_size))
+        return [MPPatchResult newMessage:@"These files exceed IPS size limits. Use XDelta for larger files." isWarning:NO];
     struct manifestinfo manifestinfo={false, false, NULL};
     errorinfo result = CreatePatch([orig fileSystemRepresentation], [modify fileSystemRepresentation], patchtype::ty_ips, &manifestinfo, [output fileSystemRepresentation]);
     

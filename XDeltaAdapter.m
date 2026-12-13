@@ -1,4 +1,5 @@
 #import "XDeltaAdapter.h"
+#import "MPProgress.h"
 #include "xdelta3.h"
 #include <errno.h>
 #include <stdlib.h>
@@ -6,7 +7,7 @@
 
 // Supply one block at a time to XDelta. A short read is EOF only if ferror is clear.
 static int transform(BOOL encode, BOOL ignoreChecksum, FILE *input, FILE *base, FILE *output,
-                     NSString **detailOut) {
+                     NSString **detailOut, BOOL *allVerified) {
     // Use realistic window and source block sizes (powers of two required by xdelta3) instead of
     // XD3_ALLOCSIZE (16 KiB), so encoding finds cross-window matches and decoding avoids excessive seeks.
     const size_t inputSize = encode ? (1U << 22) : (1U << 18); // 4 MiB encode / 256 KiB decode
@@ -45,6 +46,8 @@ static int transform(BOOL encode, BOOL ignoreChecksum, FILE *input, FILE *base, 
         result = xd3_set_source(&stream, &source);
     }
 
+    struct stat inputStat;
+    off_t inputLength = fstat(fileno(input), &inputStat) ? 0 : inputStat.st_size;
     BOOL sawHeader = NO;
     while (!result) {
         size_t count = fread(inputBlock, 1, inputSize, input);
@@ -53,6 +56,7 @@ static int transform(BOOL encode, BOOL ignoreChecksum, FILE *input, FILE *base, 
         xd3_avail_input(&stream, inputBlock, (usize_t)count);
         int state;
         do {
+            if (!MPReportProgress(stream.total_in, inputLength)) { result = ECANCELED; break; }
             state = encode ? xd3_encode_input(&stream) : xd3_decode_input(&stream);
             switch (state) {
                 case XD3_OUTPUT:
@@ -66,8 +70,13 @@ static int transform(BOOL encode, BOOL ignoreChecksum, FILE *input, FILE *base, 
                     if (ferror(base)) result = EIO;
                     source.curblkno = source.getblkno;
                     break;
-                case XD3_GOTHEADER: sawHeader = YES; break;
-                case XD3_WINSTART: case XD3_WINFINISH: case XD3_INPUT:
+                case XD3_GOTHEADER:
+                case XD3_WINSTART:
+                    if (state == XD3_GOTHEADER) sawHeader = YES;
+                    // VCD_ADLER32 is private to xdelta3.c. Each window can omit it independently.
+                    if (!(stream.dec_win_ind & (1U << 2))) *allVerified = NO;
+                    break;
+                case XD3_WINFINISH: case XD3_INPUT:
                     break;
                 default: result = state; break;
             }
@@ -91,7 +100,8 @@ static MPPatchResult *run(BOOL encode, BOOL ignore, NSString *inputPath, NSStrin
     FILE *base = fopen(basePath.fileSystemRepresentation, "rb");
     FILE *out = fopen(dest.fileSystemRepresentation, "wb");
     NSString *detail = nil;
-    int code = input && base && out ? transform(encode, ignore, input, base, out, &detail) : EIO;
+    BOOL allVerified = YES;
+    int code = input && base && out ? transform(encode, ignore, input, base, out, &detail, &allVerified) : EIO;
     if (out && fclose(out)) code = EIO;
     if (base) fclose(base);
     if (input) fclose(input);
@@ -107,8 +117,12 @@ static MPPatchResult *run(BOOL encode, BOOL ignore, NSString *inputPath, NSStrin
             : [NSString stringWithFormat:@"XDelta %@ failed (%d).", encode ? @"encode" : @"decode", code];
         return [MPPatchResult newMessage:msg isWarning:NO];
     }
-    if (ignore) return [MPPatchResult newMessage:@"XDelta checksum verification was disabled." isWarning:YES];
-    return nil;
+    if (encode) return nil;
+    MPPatchResult *result = ignore ? [MPPatchResult newMessage:@"XDelta checksum verification was disabled." isWarning:YES]
+                                  : [MPPatchResult success];
+    if (!ignore) result.verification = allVerified ? @"Verified the Adler-32 checksum of every output window."
+                                                  : @"Unverified output. Some or all windows lack checksums.";
+    return result;
 }
 
 @implementation XDeltaAdapter

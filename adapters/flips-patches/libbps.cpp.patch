@@ -1,0 +1,109 @@
+--- libbps.cpp
++++ libbps.cpp
+@@ -6 +6,3 @@
+-#include "libbps.h"
++#include "libbps.h"
++#include "MPProgress.h"
++#include "adapters/MPFlipsLimits.h"
+@@ -111 +113,2 @@
+-		out->ptr=(uint8_t*)malloc(outlen);
++		out->ptr=(uint8_t*)malloc(outlen ? outlen : 1);
++		if (!out->ptr) error(bps_out_of_mem);
+@@ -128 +131,2 @@
+-			metadata->ptr=(uint8_t*)malloc(metadatalen+1);
++			metadata->ptr=(uint8_t*)malloc(metadatalen+1);
++			if (!metadata->ptr) error(bps_out_of_mem);
+@@ -137 +141,2 @@
+-		while (patchat<patchend)
++		size_t nextProgress=0;
++		while (patchat<patchend)
+@@ -138 +143,7 @@
+-		{
++		{
++			size_t done=outat-outstart;
++			if (done>=nextProgress)
++			{
++				if (!MPReportProgress(done, outlen)) error(bps_canceled);
++				nextProgress=done+65536;
++			}
+@@ -222 +232,0 @@
+-				out[outlen++]=(val); \
+@@ -224 +234,2 @@
+-				{ \
++				{ \
++					if (outbuflen >= MPFlipsMaxPatchBytes) { free(out); return bps_too_big; } \
+@@ -229 +240,2 @@
+-				} \
++				} \
++				out[outlen++]=(val); \
+@@ -285 +297,2 @@
+-	const uint8_t * lastknownchange=targetbegin;
++	const uint8_t * lastknownchange=targetbegin;
++	size_t nextProgress=0;
+@@ -287 +300,7 @@
+-	{
++	{
++		size_t done=target-targetbegin;
++		if (done >= nextProgress)
++		{
++			if (!MPReportProgress(done, targetmem.len)) { free(out); return bps_canceled; }
++			nextProgress=done+65536;
++		}
+@@ -289 +308 @@
+-		while (source+numunchanged<sourceend && source[numunchanged]==target[numunchanged]) numunchanged++;
++		while (numunchanged<(size_t)(sourceend-source) && source[numunchanged]==target[numunchanged]) numunchanged++;
+@@ -300,8 +319,5 @@
+-		while ((source+numchanged>=sourceend ||
+-		        source[numchanged]!=target[numchanged] ||
+-		        source[numchanged+1]!=target[numchanged+1] ||
+-		        source[numchanged+2]!=target[numchanged+2]) &&
+-		       target+numchanged<targetend)
+-		{
+-			numchanged++;
+-			if (source+numchanged>=sourceend) numchanged=targetend-target;
++		while (numchanged < (size_t)(targetend-target))
++		{
++			if (numchanged+3 > (size_t)(sourceend-source)) { numchanged=targetend-target; break; }
++			if (!memcmp(source+numchanged, target+numchanged, 3)) break;
++			++numchanged;
+@@ -314 +330 @@
+-			while (true)
++			while (rle1start+3 < numchanged)
+@@ -317 +333 @@
+-					target[rle1start-1]==target[rle1start+0] &&
++					target[(ptrdiff_t)rle1start-1]==target[rle1start+0] &&
+@@ -325,3 +341,3 @@
+-				if (
+-					target[rle1start-2]==target[rle1start+0] &&
+-					target[rle1start-1]==target[rle1start+1] &&
++				if (target-targetcopypos+rle1start >= 2 && rle1start+4 < numchanged &&
++					target[(ptrdiff_t)rle1start-2]==target[rle1start+0] &&
++					target[(ptrdiff_t)rle1start-1]==target[rle1start+1] &&
+@@ -335 +350,0 @@
+-				if (rle1start+3>=numchanged) break;
+@@ -342 +357,3 @@
+-				{
++				{
++					if (i && !(i & 65535) && !MPReportProgress((target-targetbegin)+i, targetmem.len))
++					{ free(out); return bps_canceled; }
+@@ -345 +362 @@
+-				source+=numchanged;
++				source+=numchanged < (size_t)(sourceend-source) ? numchanged : (size_t)(sourceend-source);
+@@ -348 +365 @@
+-			if (target[-2]==target[0] && target[-1]==target[1] && target[0]==target[2])
++			if (target-targetcopypos>=2 && targetend-target>=3 && target[-2]==target[0] && target[-1]==target[1] && target[0]==target[2])
+@@ -352 +369 @@
+-				while (target+rlelen<targetend && target[0]==target[rlelen+0] && target[1]==target[rlelen+1]) rlelen+=2;
++				while (rlelen+1 < (size_t)(targetend-target) && target[0]==target[rlelen+0] && target[1]==target[rlelen+1]) rlelen+=2;
+@@ -355 +372 @@
+-				source+=rlelen;
++				source+=rlelen < (size_t)(sourceend-source) ? rlelen : (size_t)(sourceend-source);
+@@ -359 +376 @@
+-			else if (target[-1]==target[0] && target[0]==target[1])
++			else if (target-targetcopypos>=1 && targetend-target>=2 && target[-1]==target[0] && target[0]==target[1])
+@@ -366 +383 @@
+-				source+=rlelen;
++				source+=rlelen < (size_t)(sourceend-source) ? rlelen : (size_t)(sourceend-source);
+@@ -383 +400 @@
+-	for (i=mainContentPos;(out[i]&0x80)==0x00;i++) {}
++	for (i=mainContentPos;i<outlen-12 && (out[i]&0x80)==0x00;i++) {}

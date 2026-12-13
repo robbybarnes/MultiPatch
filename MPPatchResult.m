@@ -1,17 +1,21 @@
-//
-//  MPPatchResult.m
-//  MultiPatcher
-//
-//  Created by Paul Kratt on 11/26/18.
-//
-
 #import "MPPatchResult.h"
 
 @implementation MPPatchResult
-+(MPPatchResult*)newMessage:(NSString*)message isWarning:(BOOL)warning{
-    MPPatchResult* retval = [[MPPatchResult alloc] init];
-    retval.IsWarning = warning;
-    retval.Message = message;
-    return retval;
++ (instancetype)newMessage:(NSString *)message isWarning:(BOOL)warning {
+    MPPatchResult *result = [self new];
+    result->_status = warning ? MPPatchWarning : MPPatchFailure;
+    result->_Message = [message copy];
+    return result;
 }
+
++ (instancetype)success { return [self new]; }
+
++ (instancetype)cancelled {
+    MPPatchResult *result = [self new];
+    result->_status = MPPatchCancelled;
+    return result;
+}
+
+- (BOOL)IsWarning { return _status == MPPatchWarning; }
+- (BOOL)published { return _status == MPPatchSuccess || self.IsWarning; }
 @end

@@ -20,6 +20,7 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include "ppf3.h"
+#include "MPProgress.h"
 
 #if defined(__APPLE__) || defined (MACOSX)
 
@@ -497,6 +498,9 @@ int PPFGetChanges(void){
 			changes=0;
 		}
 		chunk+=read;
+		if(!MPReportProgress(chunk, filesize)) {
+			free(x); free(y); return PPFERROR_FAILED_TO_CREATE;
+		}
 		found+=changes;
 
 		percent=(float)chunk/filesize;

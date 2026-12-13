@@ -1,4 +1,6 @@
 #import "MPPatchEngine.h"
+#import "MPProgress.h"
+
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -10,25 +12,55 @@
 #import "XDeltaAdapter.h"
 #import "BSdiffAdapter.h"
 
+@implementation MPPatchProgress
++ (instancetype)job {
+    MPPatchProgress *progress = [[self alloc] initWithParent:nil userInfo:nil];
+    progress.totalUnitCount = 1000;
+    progress.cancellable = YES;
+    return progress;
+}
+- (void)requestCancellation {
+    @synchronized (self) {
+        if (self.cancellable) [self cancel];
+    }
+}
+@end
+
+static MPPatchProgress *currentJob(void) {
+    NSProgress *job = NSProgress.currentProgress;
+    return [job isKindOfClass:MPPatchProgress.class] ? (MPPatchProgress *)job : nil;
+}
+
+bool MPReportProgress(uint64_t done, uint64_t total) {
+    MPPatchProgress *job = currentJob();
+    if (!job) return true;
+    if (total) {
+        int64_t units = (int64_t)(990.0 * MIN(done, total) / total);
+        if (units > job.completedUnitCount) job.completedUnitCount = units;
+    }
+    return !job.cancelled;
+}
+
 typedef struct {
     PatchFormat format;
     NSString *name;
     NSString *extensions;
     const char *signature;
     size_t signatureLength;
-    BOOL canCreate;
+    NSString *options;
+    NSString *detectedName;
 } MPFormatInfo;
 
 // The first matching encoder is the default for a CLI output extension.
 static const MPFormatInfo formats[] = {
-    { BPSDELTA, @"Delta BPS", @"bps", "BPS1", 4, YES },
-    { BPSPAT, @"Linear BPS", @"bps", NULL, 0, YES },
-    { IPSPAT, @"IPS", @"ips", "PATCH", 5, YES },
-    { PPFPAT, @"PPF", @"ppf", "PPF", 3, YES },
-    { XDELTAPAT, @"XDelta", @"delta xdelta dat", "\xD6\xC3\xC4\x00", 4, YES },
-    { BSDIFFPAT, @"BSDiff", @"bdf bsdiff", "BSDIFF40", 8, YES },
-    { UPSPAT, @"UPS", @"ups", "UPS1", 4, NO },
-    { RUPPAT, @"Ninja 2 (RUP)", @"rup", "NINJA2", 6, NO },
+    { BPSDELTA, @"Delta BPS", @"bps", "BPS1", 4, @"bps bps-delta", @"BPS" },
+    { BPSPAT, @"Linear BPS", @"bps", NULL, 0, @"bps-linear", @"BPS" },
+    { IPSPAT, @"IPS", @"ips", "PATCH", 5, @"ips", nil },
+    { PPFPAT, @"PPF", @"ppf", "PPF", 3, @"ppf", nil },
+    { XDELTAPAT, @"XDelta", @"delta xdelta dat", "\xD6\xC3\xC4\x00", 4, @"xdelta delta", nil },
+    { BSDIFFPAT, @"BSDiff", @"bdf bsdiff", "BSDIFF40", 8, @"bsdiff bdf", nil },
+    { UPSPAT, @"UPS", @"ups", "UPS1", 4, nil, nil },
+    { RUPPAT, @"Ninja 2 (RUP)", @"rup", "NINJA2", 6, nil, nil },
 };
 #define MPFormatCount (sizeof(formats) / sizeof(formats[0]))
 
@@ -67,6 +99,35 @@ static BOOL syncStagedOutput(int stageFD) {
 static BOOL sameFile(struct stat a, struct stat b) {
     return a.st_dev == b.st_dev && a.st_ino == b.st_ino;
 }
+
+static BOOL unchangedFile(struct stat before, struct stat after) {
+    return sameFile(before, after) && before.st_size == after.st_size &&
+           before.st_mtimespec.tv_sec == after.st_mtimespec.tv_sec &&
+           before.st_mtimespec.tv_nsec == after.st_mtimespec.tv_nsec &&
+           before.st_ctimespec.tv_sec == after.st_ctimespec.tv_sec &&
+           before.st_ctimespec.tv_nsec == after.st_ctimespec.tv_nsec;
+}
+
+@implementation MPOutputSelection {
+    struct stat _snapshot;
+    BOOL _existed, _readable;
+}
+
+- (instancetype)initWithURL:(NSURL *)url {
+    if (!(self = [super init])) return nil;
+    _url = url;
+    _existed = lstat(url.fileSystemRepresentation, &_snapshot) == 0;
+    _readable = _existed || errno == ENOENT;
+    return self;
+}
+
+- (BOOL)isCurrent {
+    if (!_readable) return NO;
+    struct stat current;
+    if (lstat(_url.fileSystemRepresentation, &current)) return !_existed && errno == ENOENT;
+    return _existed && unchangedFile(_snapshot, current);
+}
+@end
 
 static int publishNewFile(int stageFD, int parentFD, const char *name) {
     if (renameatx_np(stageFD, "output", parentFD, name, RENAME_EXCL) == 0) return 0;
@@ -123,19 +184,27 @@ static MPPatchResult *writeOutput(NSString *first, NSString *second, NSString *d
         char stagePath[PATH_MAX];
         if (stageFD < 0 || fcntl(stageFD, F_GETPATH, stagePath)) return fileError(@"Cannot open the temporary output folder.");
         NSString *absoluteStage = [NSFileManager.defaultManager stringWithFileSystemRepresentation:stagePath length:strlen(stagePath)];
-        MPPatchResult *result = operation([absoluteStage stringByAppendingPathComponent:@"output"]);
-        if (result && !result.IsWarning) return result;
+        MPPatchProgress *job = currentJob();
+        if (job.cancelled) return [MPPatchResult cancelled];
+        MPPatchResult *result = operation([absoluteStage stringByAppendingPathComponent:@"output"]) ?: [MPPatchResult success];
+        if (job.cancelled) return [MPPatchResult cancelled];
+        if (!result.published) return result;
         if (!syncStagedOutput(stageFD)) return systemError(@"Could not write the completed file to disk.");
 
+        // Cancellation and publication have a single decision point after the disk flush.
+        @synchronized (job) {
+            job.cancellable = NO;
+            if (job.cancelled) return [MPPatchResult cancelled];
+        }
         if (replacing) {
-            struct stat current;
-            if (fstatat(parentFD, name, &current, AT_SYMLINK_NOFOLLOW) || !sameFile(existing, current)) {
-                return fileError(@"The destination changed during patching. Choose the output again.");
-            }
             // Non-POSIX filesystems (ExFAT/FAT32/SMB) may reject chmod; still replace the destination.
             if (fchmodat(stageFD, "output", existing.st_mode & 0777, 0) &&
                 errno != ENOTSUP && errno != EOPNOTSUPP && errno != EINVAL && errno != EPERM) {
                 return systemError(@"Could not preserve destination permissions.");
+            }
+            struct stat current;
+            if (fstatat(parentFD, name, &current, AT_SYMLINK_NOFOLLOW) || !unchangedFile(existing, current)) {
+                return fileError(@"The destination changed during patching. Choose the output again.");
             }
             if (renameat(stageFD, "output", parentFD, name)) {
                 return systemError(@"Could not replace the destination with the completed file.");
@@ -143,6 +212,7 @@ static MPPatchResult *writeOutput(NSString *first, NSString *second, NSString *d
         } else if (publishNewFile(stageFD, parentFD, name)) {
             return systemError(@"Could not publish the completed file.");
         }
+        job.completedUnitCount = job.totalUnitCount;
         return result;
     } @finally {
         if (stageFD >= 0) {
@@ -188,17 +258,35 @@ static MPPatchResult *writeOutput(NSString *first, NSString *second, NSString *d
 + (PatchFormat)creationFormatForPath:(NSString *)path {
     NSString *ext = path.pathExtension.lowercaseString;
     for (NSUInteger i = 0; i < MPFormatCount; i++) {
-        if (formats[i].canCreate && [[formats[i].extensions componentsSeparatedByString:@" "] containsObject:ext]) {
+        if (formats[i].options && [[formats[i].extensions componentsSeparatedByString:@" "] containsObject:ext]) {
             return formats[i].format;
         }
     }
     return UNKNOWNPAT;
 }
 
++ (PatchFormat)creationFormatForOption:(NSString *)option {
+    for (NSUInteger i = 0; i < MPFormatCount; i++) {
+        if ([[formats[i].options componentsSeparatedByString:@" "] containsObject:option.lowercaseString])
+            return formats[i].format;
+    }
+    return UNKNOWNPAT;
+}
+
++ (NSString *)optionForFormat:(PatchFormat)format {
+    const MPFormatInfo *info = infoForFormat(format);
+    return info ? [info->options componentsSeparatedByString:@" "].firstObject : nil;
+}
+
++ (NSString *)detectedNameForFormat:(PatchFormat)format {
+    const MPFormatInfo *info = infoForFormat(format);
+    return info && info->detectedName ? info->detectedName : [self nameForFormat:format];
+}
+
 + (NSArray<NSNumber *> *)creationFormats {
     NSMutableArray *result = [NSMutableArray array];
     for (NSUInteger i = 0; i < MPFormatCount; i++) {
-        if (formats[i].canCreate) [result addObject:@(formats[i].format)];
+        if (formats[i].options) [result addObject:@(formats[i].format)];
     }
     return result;
 }
@@ -215,8 +303,9 @@ static MPPatchResult *writeOutput(NSString *first, NSString *second, NSString *d
 
 + (MPPatchResult *)applyPatch:(NSString *)patch toFile:(NSString *)source output:(NSString *)output
                ignoreChecksum:(BOOL)ignoreChecksum {
-    return writeOutput(patch, source, output, ^MPPatchResult *(NSString *staged) {
-        switch ([self detectPatchAtPath:patch]) {
+    PatchFormat format = [self detectPatchAtPath:patch];
+    MPPatchResult *result = writeOutput(patch, source, output, ^MPPatchResult *(NSString *staged) {
+        switch (format) {
             case IPSPAT: return [IPSAdapter ApplyPatch:patch toFile:source andCreate:staged];
             case BPSDELTA: return [BPSAdapter ApplyPatch:patch toFile:source andCreate:staged ignoreChecksum:ignoreChecksum];
             case XDELTAPAT: return [XDeltaAdapter ApplyPatch:patch toFile:source andCreate:staged ignoreChecksum:ignoreChecksum];
@@ -227,6 +316,19 @@ static MPPatchResult *writeOutput(NSString *first, NSString *second, NSString *d
             default: return [MPPatchResult newMessage:@"Unrecognized or unreadable patch file." isWarning:NO];
         }
     });
+    if (result.published && !result.verification) {
+        switch (format) {
+            case BPSDELTA:
+                result.verification = ignoreChecksum ? @"Checksum verification disabled." : @"Verified source and output CRC32 checksums.";
+                break;
+            case XDELTAPAT: break; // XDelta reports window coverage or the session override itself.
+            case UPSPAT: result.verification = @"Verified source and output CRC32 checksums."; break;
+            case RUPPAT: result.verification = @"Verified normalized source and output MD5 checksums."; break;
+            case PPFPAT: result.verification = @"No output checksum. PPF checks only the source block when present."; break;
+            default: result.verification = @"Unverified output. This format has no file checksum."; break;
+        }
+    }
+    return result;
 }
 
 + (MPPatchResult *)createPatch:(PatchFormat)format original:(NSString *)source

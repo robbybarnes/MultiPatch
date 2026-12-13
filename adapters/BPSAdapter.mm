@@ -5,6 +5,8 @@
 
 #import "BPSAdapter.h"
 #include "MPFlipsValidate.h"
+#include "MPProgress.h"
+#include <memory>
 #include "flips/flips.h"
 
 namespace {
@@ -21,6 +23,7 @@ public:
 };
 
 static MPPatchResult *resultForCreateError(enum bpserror err, size_t sourceLen, size_t targetLen) {
+    if (err == bps_identical && sourceLen != targetLen) err = bps_ok;
     switch (err) {
         case bps_ok:
             if (sourceLen > targetLen) {
@@ -33,7 +36,7 @@ static MPPatchResult *resultForCreateError(enum bpserror err, size_t sourceLen, 
                                    isWarning:YES];
         case bps_too_big:
         case bps_out_of_mem:
-            return [MPPatchResult newMessage:@"Failed to create BPS patch: These files are too big for this program to handle."
+            return [MPPatchResult newMessage:@"Failed to create BPS patch: BPS supports patches up to 256 MiB and targets up to 1 GiB. Try XDelta for larger files."
                                    isWarning:NO];
         case bps_canceled:
             return [MPPatchResult newMessage:@"Failed to create BPS patch: Patch creation was canceled."
@@ -51,48 +54,33 @@ static MPPatchResult *createBPS(NSString *orig, NSString *modify, NSString *outp
     struct mem metadata = {NULL, 0};
     struct mem patchmem = {NULL, 0};
     enum bpserror err = bps_io;
-    size_t sourceLen = 0, targetLen = 0;
+    std::unique_ptr<file> original(file::create(origPath)), modified(file::create(modPath));
+    if (!original || !modified) return [MPPatchResult newMessage:@"Could not open the BPS inputs." isWarning:NO];
+    bool stripSource = shouldRemoveHeader(origPath, original->len());
+    bool stripTarget = shouldRemoveHeader(modPath, modified->len());
+    bool headerChanged = stripSource != stripTarget;
+    if (stripSource && stripTarget) {
+        uint8_t a[512], b[512];
+        if (!original->read(a, 0, sizeof(a)) || !modified->read(b, 0, sizeof(b)))
+            return [MPPatchResult newMessage:@"Could not read the ROM headers." isWarning:NO];
+        headerChanged = memcmp(a, b, sizeof(a)) != 0;
+    }
+    if (stripSource) original.reset(new MPHeaderStrippedFile(original.release()));
+    if (stripTarget) modified.reset(new MPHeaderStrippedFile(modified.release()));
+    size_t sourceLen = original->len(), targetLen = modified->len();
+    if (targetLen > MPFlipsMaxOutputBytes)
+        return resultForCreateError(bps_too_big, sourceLen, targetLen);
 
-    if (delta) {
-        file *origFile = file::create(origPath);
-        file *modFile = origFile ? file::create(modPath) : NULL;
-        if (!origFile || !modFile) {
-            delete modFile;
-            delete origFile;
-            return [MPPatchResult newMessage:@"Failed to create BPS patch: Couldn't read input file." isWarning:NO];
-        }
-        if (shouldRemoveHeader(origPath, origFile->len())) origFile = new MPHeaderStrippedFile(origFile);
-        if (shouldRemoveHeader(modPath, modFile->len())) modFile = new MPHeaderStrippedFile(modFile);
-        sourceLen = origFile->len();
-        targetLen = modFile->len();
-        // Call libbps directly with a NULL progress callback and empty metadata to avoid
-        // Flips' stdout progress spam and implicit sibling .xml manifest loading.
-        err = bps_create_delta(origFile, modFile, metadata, &patchmem, NULL, NULL, false);
-        delete modFile;
-        delete origFile;
+    // Delta's suffix sorter assumes at least one target byte. An empty BPS
+    // target has no instructions, so the linear encoder produces its canonical form.
+    if (delta && targetLen) {
+        auto report = [](void *, size_t done, size_t total) { return MPReportProgress(done, total); };
+        err = bps_create_delta(original.get(), modified.get(), metadata, &patchmem, report, NULL, false);
     } else {
-        filemap *origMap = filemap::create(origPath);
-        filemap *modMap = origMap ? filemap::create(modPath) : NULL;
-        if (!origMap || !modMap) {
-            delete modMap;
-            delete origMap;
-            return [MPPatchResult newMessage:@"Failed to create BPS patch: Couldn't read input file." isWarning:NO];
-        }
-        struct mem origMem = origMap->get();
-        struct mem modMem = modMap->get();
-        if (shouldRemoveHeader(origPath, origMem.len)) {
-            origMem.ptr += 512;
-            origMem.len -= 512;
-        }
-        if (shouldRemoveHeader(modPath, modMem.len)) {
-            modMem.ptr += 512;
-            modMem.len -= 512;
-        }
-        sourceLen = origMem.len;
-        targetLen = modMem.len;
-        err = bps_create_linear(origMem, modMem, metadata, &patchmem);
-        delete modMap;
-        delete origMap;
+        struct mem source = original->read(), target = modified->read();
+        if (source.ptr && target.ptr) err = bps_create_linear(source, target, metadata, &patchmem);
+        free(source.ptr);
+        free(target.ptr);
     }
 
     if (err != bps_ok && err != bps_identical) {
@@ -100,10 +88,18 @@ static MPPatchResult *createBPS(NSString *orig, NSString *modify, NSString *outp
         return resultForCreateError(err, sourceLen, targetLen);
     }
 
+    MPFlipsValidationResult check = MPValidateBPSBytes(patchmem.ptr, patchmem.len);
+    if (check != MPFlipsValid) {
+        bps_free(patchmem);
+        return resultForCreateError(check == MPFlipsTooBig ? bps_too_big : bps_broken, sourceLen, targetLen);
+    }
     bool written = filewrite::write(outPath, patchmem);
     bps_free(patchmem);
     if (!written) {
         return [MPPatchResult newMessage:@"Failed to create BPS patch: Couldn't write patch file." isWarning:NO];
+    }
+    if (headerChanged) {
+        return [MPPatchResult newMessage:@"Warning: BPS keeps the original copier header. Changes to the 512-byte header are omitted. Use XDelta to preserve every byte." isWarning:YES];
     }
     return resultForCreateError(err, sourceLen, targetLen);
 }
@@ -116,7 +112,7 @@ static MPPatchResult *createBPS(NSString *orig, NSString *modify, NSString *outp
     if (check == MPFlipsUnreadable) {
         return [MPPatchResult newMessage:@"Failed to apply BPS patch: Couldn't read input patch." isWarning:NO];
     } else if (check == MPFlipsTooBig) {
-        return [MPPatchResult newMessage:@"Failed to apply BPS patch: These files are too big for this program to handle." isWarning:NO];
+        return [MPPatchResult newMessage:@"Failed to apply BPS patch: BPS supports patches up to 256 MiB and targets up to 1 GiB. Try XDelta for larger files." isWarning:NO];
     } else if (check != MPFlipsValid) {
         return [MPPatchResult newMessage:@"Failed to apply BPS patch: This patch is broken and can't be used." isWarning:NO];
     }

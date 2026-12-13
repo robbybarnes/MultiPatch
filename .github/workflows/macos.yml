@@ -16,3 +16,13 @@ jobs:
       - run: xcodebuild -version
       - run: brew list --versions xz || brew install xz
       - run: scripts/build-and-test.sh
+        env:
+          MP_LARGE_TESTS: "1"
+      - name: Summarize compiler warnings
+        if: always()
+        run: |
+          for report in build/*-warnings.txt; do
+            if [[ -f "$report" ]]; then
+              echo "- $(basename "$report") $(wc -l < "$report")" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done

@@ -29,6 +29,7 @@ __FBSDID("$FreeBSD: src/usr.bin/bsdiff/bspatch/bspatch.c,v 1.1 2005/08/06 01:59:
 #endif
 
 #include <bzlib.h>
+#include "MPProgress.h"
 #include <stdlib.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -179,6 +180,7 @@ int bspatch_perform(char* oldfile, char* newfile, char* patchfile)
 	result = 2;
 	oldpos = 0; newpos = 0;
 	while (newpos < newsize) {
+		if (!MPReportProgress(newpos, newsize)) goto done;
 		/* Read control data */
 		for (i = 0; i <= 2; i++) {
 			if (!bz_read_exact(cpfbz2, buf, 8, &cend)) goto done;

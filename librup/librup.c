@@ -12,6 +12,7 @@
 #include <limits.h>
 #include <sys/stat.h>
 #include "md5.h"
+#include "MPProgress.h"
 
 struct romPlusHeader{
     char* romData;
@@ -49,17 +50,23 @@ static bool file_hash(FILE *file, unsigned char hash[16]) {
     MD5_Init(&ctx);
     unsigned char bytes[16384];
     size_t n;
-    while ((n = fread(bytes, 1, sizeof(bytes), file)) != 0) MD5_Update(&ctx, bytes, (unsigned)n);
+    while ((n = fread(bytes, 1, sizeof(bytes), file)) != 0) {
+        if (!MPReportProgress(0, 0)) return false;
+        MD5_Update(&ctx, bytes, (unsigned)n);
+    }
     MD5_Final(hash, &ctx);
     return !ferror(file);
 }
 
 static int xor_record(FILE *patch, FILE *file) {
     long offset, length;
+    struct stat patchInfo;
+    if (fstat(fileno(patch), &patchInfo)) return RUP_IO_ERROR;
     if (!read_number(patch, &offset) || !read_number(patch, &length)) return RUP_BAD_PATCH;
     if (fseek(file, offset, SEEK_SET)) return RUP_BAD_PATCH;
     unsigned char diff[16384], original[sizeof(diff)];
     while (length > 0) {
+        if (!MPReportProgress(ftello(patch), patchInfo.st_size)) return RUP_IO_ERROR;
         size_t n = length < (long)sizeof(diff) ? (size_t)length : sizeof(diff);
         if (fread(diff, 1, n, patch) != n) return RUP_BAD_PATCH;
         // The file was verified by MD5, so a short read means the edit lies beyond it.
@@ -111,6 +118,12 @@ static int apply_record(FILE *patch, const char *target, const char *scratch, in
 
     long oldSize = reverse ? modifiedSize : sourceSize;
     long newSize = reverse ? sourceSize : modifiedSize;
+    bool unif = rom.headerDataSize == 4 && !memcmp(rom.headerData, "UNIF", 4);
+    // A normalized patch has no bank layout for a resized UNIF container.
+    if (unif && oldSize != newSize) {
+        result = RUP_UNIF_RESIZE;
+        goto done;
+    }
     // The MD5 proves the contents, not the header's sizes. Sizes that disagree with the file would
     // let the patch place data or extend the output arbitrarily.
     struct stat info;
@@ -155,12 +168,18 @@ static int apply_record(FILE *patch, const char *target, const char *scratch, in
         result = RUP_BAD_PATCH;
         goto done;
     }
-    bool unif = rom.headerDataSize == 4 && !memcmp(rom.headerData, "UNIF", 4);
     if (rom.headerData) {
         rom.romData = malloc(newSize ? newSize : 1);
         if (!rom.romData || fseek(file, 0, SEEK_SET) || fread(rom.romData, 1, newSize, file) != (size_t)newSize) goto done;
         if (unif) {
             if (!rebuild_unif(target, (unsigned char *)rom.romData, newSize)) goto done;
+            // Verify all banks in the actual container against the already hash-checked payload.
+            struct romPlusHeader saved = nes_read((char *)target);
+            bool matches = saved.romData && saved.romDataSize == newSize &&
+                           !memcmp(saved.romData, rom.romData, newSize);
+            free(saved.headerData);
+            free(saved.romData);
+            if (!matches) goto done;
         } else if (fseek(file, 0, SEEK_SET) ||
                    fwrite(rom.headerData, 1, rom.headerDataSize, file) != (size_t)rom.headerDataSize ||
                    fwrite(rom.romData, 1, newSize, file) != (size_t)newSize) goto done;
@@ -185,7 +204,7 @@ int rup2_apply(const char *patchPath, const char *target, const char *scratch) {
         result = RUP_BAD_PATCH;
         if (fseek(patch, 2048, SEEK_SET) == 0) {
             int next = fgetc(patch);
-            if (next == 0) result = 0;
+            // A terminator alone does not identify or verify any ROM.
             while (next == 1) {
                 result = apply_record(patch, target, scratch, &next);
                 if (result) break;

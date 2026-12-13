@@ -8,6 +8,9 @@
 #endif
 
 static void printUsage(FILE *stream) {
+    NSMutableArray *names = [NSMutableArray array];
+    for (NSNumber *format in MPPatchEngine.creationFormats)
+        [names addObject:[MPPatchEngine optionForFormat:format.integerValue]];
     fprintf(stream,
             "Usage:\n"
             "  cmdMultiPatch --apply [--ignore-checksum] PATCH INPUT OUTPUT\n"
@@ -15,18 +18,8 @@ static void printUsage(FILE *stream) {
             "  cmdMultiPatch --detect PATCH\n"
             "  cmdMultiPatch --version | --help\n"
             "\n"
-            "Formats for --format: bps (delta), bps-linear, ips, ppf, xdelta, bsdiff\n");
-}
-
-static PatchFormat formatForOption(NSString *value) {
-    NSString *lower = value.lowercaseString;
-    if ([lower isEqualToString:@"bps"] || [lower isEqualToString:@"bps-delta"]) return BPSDELTA;
-    if ([lower isEqualToString:@"bps-linear"]) return BPSPAT;
-    if ([lower isEqualToString:@"ips"]) return IPSPAT;
-    if ([lower isEqualToString:@"ppf"]) return PPFPAT;
-    if ([lower isEqualToString:@"xdelta"] || [lower isEqualToString:@"delta"]) return XDELTAPAT;
-    if ([lower isEqualToString:@"bsdiff"] || [lower isEqualToString:@"bdf"]) return BSDIFFPAT;
-    return UNKNOWNPAT;
+            "Formats for --format: %s\n",
+            [names componentsJoinedByString:@", "].UTF8String);
 }
 
 int main(int argc, const char *argv[]) {
@@ -46,7 +39,7 @@ int main(int argc, const char *argv[]) {
                 fprintf(stderr, "Unrecognized or unreadable patch file.\n");
                 return 1;
             }
-            NSString *name = detected == BPSDELTA ? @"BPS" : [MPPatchEngine nameForFormat:detected];
+            NSString *name = [MPPatchEngine detectedNameForFormat:detected];
             printf("%s\n", name.UTF8String);
             return 0;
         }
@@ -69,7 +62,7 @@ int main(int argc, const char *argv[]) {
                                                        toFile:args[start + 1]
                                                        output:args[start + 2]
                                                ignoreChecksum:ignore];
-            if (result) {
+            if (result.Message) {
                 fprintf(stderr, "%s\n", result.Message.UTF8String);
                 return result.IsWarning ? 0 : 1;
             }
@@ -80,7 +73,7 @@ int main(int argc, const char *argv[]) {
         PatchFormat format = UNKNOWNPAT;
         NSUInteger start = 2;
         if (argc == 7 && [args[2] isEqualToString:@"--format"]) {
-            format = formatForOption(args[3]);
+            format = [MPPatchEngine creationFormatForOption:args[3]];
             if (format == UNKNOWNPAT) {
                 fprintf(stderr, "Unsupported patch format: %s\n", args[3].UTF8String);
                 return 1;
@@ -97,7 +90,7 @@ int main(int argc, const char *argv[]) {
                                                   original:args[start]
                                                   modified:args[start + 1]
                                                     output:output];
-        if (result) {
+        if (result.Message) {
             fprintf(stderr, "%s\n", result.Message.UTF8String);
             return result.IsWarning ? 0 : 1;
         }
